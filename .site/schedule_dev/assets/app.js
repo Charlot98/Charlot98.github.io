@@ -19,10 +19,10 @@ const eastColumnIds = new Set([
 ]);
 // 表格与Excel共用岗位配色；同类东区列使用更深的色阶。
 const tableColumnPalette = {
-  xray: { west: "#fff2cc", east: "#efd58c" },
-  ct: { west: "#e0eaf6", east: "#bbd0e9" },
-  us: { west: "#e3ecdb", east: "#bcd2ae" },
-  night: { west: "#e9e0f4", east: "#d1bfe7" },
+  xray: { west: "#fcf8ed", east: "#f2e4c5", westHeader: "#f3e8cc", eastHeader: "#e8d4a5" },
+  ct: { west: "#f0f5fb", east: "#dbe7f4", westHeader: "#dce8f6", eastHeader: "#bfd2e9" },
+  us: { west: "#f1f5ee", east: "#dde7d6", westHeader: "#e1ebda", eastHeader: "#c4d7b7" },
+  night: { west: "#f5f1fa", east: "#e6dcf2", westHeader: "#e6ddf2", eastHeader: "#d2c1e5" },
 };
 
 function campusOfColumn(columnId) {
@@ -38,6 +38,10 @@ function tableColumnModality(columnId) {
 
 function tableColumnFill(columnId) {
   return tableColumnPalette[tableColumnModality(columnId)]?.[campusOfColumn(columnId) || "west"] || "";
+}
+
+function tableColumnHeaderFill(columnId) {
+  return tableColumnPalette[tableColumnModality(columnId)]?.[`${campusOfColumn(columnId) || "west"}Header`] || "";
 }
 
 function tableColumnLabel(columnId, label) {
@@ -357,7 +361,7 @@ function renderTable(dateKeys = null) {
         eastColumnIds.has(id) ? "east-head" : "",
         tableColumnFill(id) ? "modality-column" : "",
       ].filter(Boolean).join(" ");
-      return `<th data-column="${id}" class="${classes}" style="--column-bg:${tableColumnFill(id) || "transparent"}">${label}</th>`;
+      return `<th data-column="${id}" class="${classes}" style="--column-bg:${tableColumnFill(id) || "transparent"};--column-head-bg:${tableColumnHeaderFill(id) || "transparent"}">${label}</th>`;
     }).join("")}</tr>`;
   }
   const rowsHTML = dates.map((dateKey, index) => {
@@ -2017,7 +2021,8 @@ async function exportExcel() {
     };
     header.eachCell((cell, columnNumber) => {
       const columnId = columnNumber === 1 ? "" : exportColumns[columnNumber - 2]?.[0];
-      const fill = exportColumnFills[columnId];
+      const headerFill = tableColumnHeaderFill(columnId);
+      const fill = headerFill ? `FF${headerFill.slice(1).toUpperCase()}` : exportColumnFills[columnId];
       if (!columnId || plainHeaderColumns.has(columnId)) {
         cell.font = { bold: true, color: { argb: "FF000000" } };
         cell.fill = { type: "pattern", pattern: "none" };
