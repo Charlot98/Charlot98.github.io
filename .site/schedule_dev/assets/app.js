@@ -17,6 +17,34 @@ const columns = [
 const eastColumnIds = new Set([
   "xray-shooting-east", "ct-scan-east", "us-room-1-east", "us-echo-east", "us-coordination-east",
 ]);
+// 表格与Excel共用岗位配色；同类东区列使用更深的色阶。
+const tableColumnPalette = {
+  xray: { west: "#fff2cc", east: "#efd58c" },
+  ct: { west: "#e0eaf6", east: "#bbd0e9" },
+  us: { west: "#e3ecdb", east: "#bcd2ae" },
+  night: { west: "#e9e0f4", east: "#d1bfe7" },
+};
+
+function campusOfColumn(columnId) {
+  if (eastColumnIds.has(columnId)) return "east";
+  if (/^(xray|ct|us)-/.test(columnId) || columnId === "night") return "west";
+  return null;
+}
+
+function tableColumnModality(columnId) {
+  if (columnId === "night" || columnId === "outpatient-night") return "night";
+  return columnId.match(/^(xray|ct|us)-/)?.[1] || null;
+}
+
+function tableColumnFill(columnId) {
+  return tableColumnPalette[tableColumnModality(columnId)]?.[campusOfColumn(columnId) || "west"] || "";
+}
+
+function tableColumnLabel(columnId, label) {
+  const campus = campusOfColumn(columnId);
+  if (!campus) return label;
+  return `${label.replace(/（[东西]区）$/, "")}（${campus === "east" ? "东区" : "西区"}）`;
+}
 /** 旧版「同列+院区标记」→ 东区独立列 */
 const legacyEastColumnMap = {
   "xray-shooting": "xray-shooting-east",
@@ -144,6 +172,7 @@ let annotationSaveQueue = Promise.resolve();
 let annotationSaveRevision = 0;
 let versionLoadRevision = 0;
 let heatmapLayoutKey = "";
+let heatmapCampus = "all";
 let canEdit = false;
 let ultrasoundSupervisionEnabled = false;
 let supervisionWarnings = [];
@@ -280,9 +309,16 @@ function scheduleTableColumns() {
     .filter(([id]) => id !== "rest" && id !== "no-night" && id !== "us-new-coordination" && id !== "us-report"
       && id !== "xray-teaching" && id !== "ct-scan-teaching")
     .map(([id, label]) => {
-      if (id === "us-coordination-teaching") return [coordinationColumnId, "超声统筹"];
-      return [id, label];
+      if (id === "us-coordination-teaching") return [coordinationColumnId, tableColumnLabel(coordinationColumnId, "超声统筹")];
+      return [id, tableColumnLabel(id, label)];
     });
+}
+
+// 同时识别历史导出表头和带院区的新表头，避免旧Excel无法导回。
+function columnIdFromTableLabel(label) {
+  const text = String(label || "").trim();
+  return scheduleTableColumns().find(([, title]) => title === text)?.[0]
+    || (text === "超声统筹" ? coordinationColumnId : columns.find(([, title]) => title === text)?.[0]);
 }
 
 function applyUltrasoundAllocation() {
@@ -319,8 +355,9 @@ function renderTable(dateKeys = null) {
       const classes = [
         id === "night" || id === "outpatient-night" ? "night-head" : "",
         eastColumnIds.has(id) ? "east-head" : "",
+        tableColumnFill(id) ? "modality-column" : "",
       ].filter(Boolean).join(" ");
-      return `<th class="${classes}">${label}</th>`;
+      return `<th data-column="${id}" class="${classes}" style="--column-bg:${tableColumnFill(id) || "transparent"}">${label}</th>`;
     }).join("")}</tr>`;
   }
   const rowsHTML = dates.map((dateKey, index) => {
@@ -358,7 +395,7 @@ function renderTable(dateKeys = null) {
       const title = isWestCoordination || isEastCoordination
         ? `title="统筹${coordinationCount}人${isWestCoordination ? `，上限${coordinationCapacity(dateKey)}人` : ""}"`
         : "";
-      return `<td data-date="${dateKey}" data-column="${id}" ${title} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? "is-drop-occupied" : ""} ${coordinationOver ? "coordination-capacity-conflict" : ""}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+      return `<td data-date="${dateKey}" data-column="${id}" ${title} style="--column-bg:${tableColumnFill(id) || "transparent"}" class="${tableColumnFill(id) ? "modality-column" : ""} ${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? "is-drop-occupied" : ""} ${coordinationOver ? "coordination-capacity-conflict" : ""}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
     }).join("");
     const rowContent = `<th><strong>${day}</strong><span>${weekday}</span></th>${cells}`;
     if (partial) {
@@ -1635,6 +1672,25 @@ function alignHeatmapDateLabels(chart, axis) {
   });
 }
 
+function heatmapShiftsForCampus(shifts, campus = heatmapCampus) {
+  return campus === "all" ? shifts : shifts.filter((shift) => {
+    const shiftCampus = campusOfColumn(shift);
+    // 门诊、管理和休假没有科室院区归属，两种视图均保留。
+    return !shiftCampus || shiftCampus === campus;
+  });
+}
+
+function setHeatmapCampus(campus) {
+  if (!["all", "west", "east"].includes(campus) || campus === heatmapCampus) return;
+  heatmapCampus = campus;
+  heatmapSwapSource = null;
+  heatmapSwapStatus = canEdit ? "点格换班" : "游客账号 · 只读查看";
+  document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.heatmapCampus === campus));
+  });
+  renderHeatmap();
+}
+
 function renderHeatmap() {
   updateHeatmapSwapStatus();
   const currentDates = Object.keys(schedule).sort();
@@ -1678,27 +1734,31 @@ function renderHeatmap() {
     us: "rgba(220, 120, 160, 0.55)",
     conflict: "rgba(220, 38, 38, 0.78)",
   };
-  const shiftLabels = Object.fromEntries(columns);
+  const shiftLabels = Object.fromEntries([...columns, ...scheduleTableColumns()]);
+  coordinationSourceColumns.forEach((id) => { shiftLabels[id] = tableColumnLabel(coordinationColumnId, "超声统筹"); });
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
   const points = visiblePeople.flatMap((person, personIndex) => heatmapDates.map((dateKey, dateIndex) => {
     const x = dateIndex + Math.floor(dateIndex / 7);
-    const shifts = shiftsFor(person, dateKey);
-    const preference = preferences[`${person}::${dateKey}`];
+    const allShifts = shiftsFor(person, dateKey);
+    const shifts = heatmapShiftsForCampus(allShifts);
+    const campusHidden = allShifts.length > 0 && shifts.length === 0;
+    const preference = campusHidden ? "" : preferences[`${person}::${dateKey}`];
     const effective = effectivePreference(preference, shifts);
     const parsed = parsePreference(effective);
     const restHonored = parsed.content === "rest" && shifts.length === 0;
     const category = mainHeatmapCategory(preference, shifts);
-    const swapCategory = swapCategoryFor(person, dateKey);
+    const swapCategory = campusHidden ? null : heatmapSwapMode === "night"
+      ? (shifts.includes("night") ? "night" : null) : dominantModality(shifts);
     const isSwapSelected = Boolean(heatmapSwapSource
       && person === heatmapSwapSource.person
       && dateKey === heatmapSwapSource.dateKey);
     const isSwapCandidate = isHeatmapSwapCandidate(person, dateKey, swapCategory);
-    const streak = streakSeverityByCell.get(`${person}::${dateKey}`);
+    const streak = campusHidden ? null : streakSeverityByCell.get(`${person}::${dateKey}`);
     const streakSeverity = streak?.level;
-    const nightStreakLength = nightStreakByCell.get(`${person}::${dateKey}`);
-    const doubleWeekendNight = doubleWeekendNightCells.has(`${person}::${dateKey}`);
-    const hasWhiteConflict = whiteShiftIdsFor(person, dateKey).length > 1;
+    const nightStreakLength = !campusHidden && shifts.some((shift) => shift === "night" || shift === "outpatient-night") ? nightStreakByCell.get(`${person}::${dateKey}`) : null;
+    const doubleWeekendNight = !campusHidden && shifts.some((shift) => shift === "night" || shift === "outpatient-night") && doubleWeekendNightCells.has(`${person}::${dateKey}`);
+    const hasWhiteConflict = !campusHidden && whiteShiftIdsFor(person, dateKey).length > 1;
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
@@ -1729,7 +1789,8 @@ function renderHeatmap() {
       x,
       y: yPositions[personIndex],
       value: 1,
-      color: hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
+      color: campusHidden ? "rgba(244, 246, 249, 0.92)"
+        : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
         : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "transparent"
           : colors[category],
       className: pointClassName,
@@ -1737,12 +1798,13 @@ function renderHeatmap() {
       custom: {
         person,
         personLabel: displayReportName(person, shifts.find((shift) => shift.startsWith("us-")) || ""),
-        manualAnnotation: describePreference(manualPreferenceForCell(person, dateKey)),
-        actualShifts: labels.join("、"),
+        campusHidden,
+        manualAnnotation: campusHidden ? "" : describePreference(manualPreferenceForCell(person, dateKey)),
+        actualShifts: campusHidden ? `无${heatmapCampus === "east" ? "东区" : "西区"}排班` : labels.join("、"),
         dateKey,
         dateLabel: `${day} ${weekday}`,
         issues,
-        marker: mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
+        marker: campusHidden ? "" : mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
         noNight: parsed.content === "no-night",
         conflict: hasWhiteConflict,
         category: swapCategory,
@@ -1861,6 +1923,7 @@ function renderHeatmap() {
         clip: false,
         states: { inactive: { opacity: 1 } },
         point: { events: { click() {
+          if (this.options.custom.campusHidden) return;
           if (annotationMode) handleHeatmapAnnotationClick(this.options.custom.person, this.options.custom.dateKey);
           else handleHeatmapSwapClick(this.options.custom);
         } } },
@@ -1929,13 +1992,10 @@ async function exportExcel() {
     totalSheet.addRow(["日期", ...exportColumns.map(([, label]) => label)]);
     const header = totalSheet.getRow(1);
     header.height = 25;
-    const exportColumnFills = Object.fromEntries(exportColumns.map(([id]) => {
-      if (id.startsWith("xray-")) return [id, "FFFFF2CC"];
-      if (id.startsWith("ct-")) return [id, "FFE0EAF6"];
-      if (id.startsWith("us-")) return [id, "FFE3ECDB"];
-      return [id, ""];
-    }));
-    const plainHeaderColumns = new Set(["night", "management", "outpatient", "outpatient-night", "expansion", "annual-leave"]);
+    const exportColumnFills = Object.fromEntries(exportColumns.map(([id]) => [
+      id, tableColumnFill(id) ? `FF${tableColumnFill(id).slice(1).toUpperCase()}` : "",
+    ]));
+    const plainHeaderColumns = new Set(["management", "outpatient", "expansion", "annual-leave"]);
     const exportGroup = (columnId) => {
       if (!columnId) return "date";
       if (columnId.startsWith("xray-")) return "xray";
@@ -2108,9 +2168,7 @@ function scheduleFromWorksheet(sheet) {
   header.eachCell((cell, columnNumber) => {
     if (columnNumber === 1) return;
     const label = String(cell.text ?? cell.value ?? "").trim();
-    const columnId = label === "超声统筹" ? coordinationColumnId
-      : label === "超声统筹（东区）" ? "us-coordination-east"
-        : columns.find(([, columnLabel]) => columnLabel === label)?.[0];
+    const columnId = columnIdFromTableLabel(label);
     if (columnId) columnIds[columnNumber] = columnId;
   });
   if (!columnIds.some(Boolean)) throw new Error("未识别岗位列，请使用本页导出的「排班总表」");
@@ -3730,6 +3788,9 @@ document.querySelector("#shift-label-toggle").addEventListener("click", (event) 
 });
 document.querySelectorAll("[data-swap-mode]").forEach((button) => {
   button.addEventListener("click", () => setHeatmapSwapMode(button.dataset.swapMode));
+});
+document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
+  button.addEventListener("click", () => setHeatmapCampus(button.dataset.heatmapCampus));
 });
 document.querySelector("#annotation-buttons").addEventListener("click", (event) => {
   if (!canEdit) return;

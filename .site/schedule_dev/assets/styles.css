@@ -111,8 +111,9 @@ tbody tr { --row-bg: #ffffff; }
 tbody tr.weekend { --row-bg: var(--weekend); }
 tbody th, tbody td { background: var(--row-bg); }
 tbody tr.week-gap td { height: 22px; padding: 0; border-right: 0; background: var(--canvas); }
-thead th.east-head { background: #3f6b2f; }
-tbody td.east-cell { background: color-mix(in srgb, var(--row-bg) 82%, #dce9d4); }
+thead th.modality-column, tbody td.modality-column { background: var(--column-bg); }
+thead th.modality-column { color: #243244; }
+thead th.east-head, tbody td.east-cell { box-shadow: inset 1px 0 0 rgb(36 50 68 / 18%); }
 .person-chip { display: inline-block; margin: 1px 2px 1px 0; padding: 1px 4px; border: 1px solid rgb(15 45 80 / 10%); border-radius: 5px; background: #edf3f8; color: #23374c; line-height: 1.35; white-space: nowrap; }
 .person-chip[draggable="true"] { cursor: grab; user-select: none; }
 .person-chip[draggable="true"]:active { cursor: grabbing; }
@@ -143,6 +144,11 @@ tbody td.coordination-capacity-conflict.is-drop-eligible { background: #ffe3e3; 
 #weekend-stats-chart { min-width: 1280px; height: 360px; }
 
 .heatmap-header { align-items: flex-end; }
+.heatmap-actions { display: grid; justify-items: end; gap: 9px; margin-left: auto; }
+.campus-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid #c5d3e1; border-radius: 8px; background: #eef3f8; }
+.campus-switch button { min-width: 58px; height: 28px; padding: 0 12px; border: 0; border-radius: 5px; background: transparent; color: #526477; font-size: 12px; font-weight: 700; }
+.campus-switch button:hover { background: #dde8f2; }
+.campus-switch button[aria-pressed="true"] { background: var(--navy); color: #fff; box-shadow: 0 1px 3px rgb(11 36 64 / 18%); }
 .heatmap-side p.is-active { color: var(--blue); font-weight: 800; }
 .streak-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 7px; color: var(--muted); font-size: 10px; }
 .streak-legend span { display: inline-flex; align-items: center; gap: 4px; }
@@ -339,6 +345,7 @@ body.calendar-dialog-open { overflow: hidden; }
   .table-scroll { max-height: calc(100vh - 330px); }
   .heatmap-scroll { max-height: calc(100vh - 330px); }
   .panel-header { align-items: flex-start; flex-direction: column; }
+  .heatmap-actions { align-self: flex-end; }
   .annotation-toolbar { align-items: stretch; flex-direction: column; }
   .annotation-heading { min-width: 0; }
 }
