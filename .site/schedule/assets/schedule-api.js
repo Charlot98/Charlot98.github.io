@@ -4,6 +4,7 @@
   const TOKEN_KEY = 'schedule:device-token:v1';
   const TOKEN_META_KEY = 'schedule:device-token-meta:v1';
   const DENTAL_TOKEN_KEY = 'dentalchart:device-token:v1';
+  const LEGACY_SIGNED_OUT_KEY = 'schedule:legacy-token-disabled:v1';
   const nativeFetch = global.fetch.bind(global);
   let pairingPromise = null;
 
@@ -24,7 +25,10 @@
   }
 
   function readToken() {
-    return localStorage.getItem(TOKEN_KEY) || localStorage.getItem(DENTAL_TOKEN_KEY) || '';
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (token) return token;
+    if (localStorage.getItem(LEGACY_SIGNED_OUT_KEY)) return '';
+    return localStorage.getItem(DENTAL_TOKEN_KEY) || '';
   }
 
   function saveToken(token, meta) {
@@ -35,6 +39,7 @@
   function clearToken() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(TOKEN_META_KEY);
+    localStorage.setItem(LEGACY_SIGNED_OUT_KEY, '1');
   }
 
   function deviceName() {
@@ -130,12 +135,16 @@
     });
   }
 
-  function currentAccount() {
+  function readTokenMeta() {
     try {
-      return String(JSON.parse(localStorage.getItem(TOKEN_META_KEY) || '{}').account || '');
+      return JSON.parse(localStorage.getItem(TOKEN_META_KEY) || '{}') || {};
     } catch {
-      return '';
+      return {};
     }
+  }
+
+  function currentAccount() {
+    return String(readTokenMeta().account || '');
   }
 
   async function pairDevice(credentials) {
@@ -201,8 +210,12 @@
     }
 
     if (response.status === 401 && retry) {
-      clearToken();
-      await ensureAccess(true);
+      const currentToken = readToken();
+      if (currentToken === requestToken) {
+        clearToken();
+      } else if (currentToken || !pairingPromise) {
+        return response;
+      }
       return apiFetch(resource, options, false);
     }
     return response;
@@ -222,8 +235,10 @@
   async function checkSession() {
     const token = readToken();
     if (!token) return { authenticated: false };
+    const url = apiUrl('session');
+    let response;
     try {
-      const response = await nativeFetch(apiUrl('session'), {
+      response = await nativeFetch(url, {
         method: 'GET',
         headers: {
           Accept: 'application/json',
@@ -231,17 +246,26 @@
         },
         credentials: 'omit',
       });
-      if (response.status === 401) return { authenticated: false };
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok) return { authenticated: false };
-      if (payload.account) {
-        const meta = JSON.parse(localStorage.getItem(TOKEN_META_KEY) || '{}');
-        saveToken(token, { ...meta, account: payload.account, expiresAt: payload.expiresAt || meta.expiresAt || '' });
-      }
-      return { authenticated: true, expiresAt: payload.expiresAt || '', account: payload.account || currentAccount() };
     } catch {
+      throw new Error('无法连接排班云端服务，请检查网络后重试');
+    }
+    if (response.status === 401) {
+      if (readToken() === token) clearToken();
       return { authenticated: false };
     }
+    if (!response.ok) {
+      throw new Error(`暂时无法验证登录状态（${response.status}），请重试`);
+    }
+    const payload = await response.json().catch(() => null);
+    if (payload?.authenticated !== true) {
+      throw new Error('云端返回的登录状态无效，请重试');
+    }
+    if (readToken() !== token) return { authenticated: false };
+    const meta = readTokenMeta();
+    if (payload.account) {
+      saveToken(token, { ...meta, account: payload.account, expiresAt: payload.expiresAt || meta.expiresAt || '' });
+    }
+    return { authenticated: true, expiresAt: payload.expiresAt || '', account: payload.account || '' };
   }
 
   async function getRoster() {

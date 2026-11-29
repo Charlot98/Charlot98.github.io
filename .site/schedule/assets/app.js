@@ -192,9 +192,12 @@ async function initializeAccessMode() {
 async function enterEditorMode() {
   if (canEdit) return true;
   if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-  await globalThis.ScheduleApi.ensureAccess();
-  const session = await globalThis.ScheduleApi.checkSession();
-  if (!session?.authenticated) throw new Error("管理员登录失败");
+  let session = await globalThis.ScheduleApi.checkSession();
+  if (!session?.authenticated) {
+    await globalThis.ScheduleApi.ensureAccess();
+    session = await globalThis.ScheduleApi.checkSession();
+  }
+  if (!session?.authenticated) throw new Error("登录未能建立，请重试");
   canEdit = true;
   annotationMode = "";
   updateAccessModeUI();
