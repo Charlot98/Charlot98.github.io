@@ -68,10 +68,16 @@ function fixedAnnotationsForDates(dateKeys) {
   return marks;
 }
 
-function isAnnotationDraft(scheduleData) {
-  return Object.values(scheduleData).every(day => Object.entries(day).every(([role, names]) =>
-    !names?.length || ["annual-leave", "expansion", "rest", "no-night"].includes(role)
-  ));
+function pendingFixedAnnotation(ruleMark, storedPreference, manualPreference, shifts) {
+  if (!ruleMark || !storedPreference || (manualPreference && manualPreference !== ruleMark)) return null;
+  if (!shifts.length) {
+    return storedPreference === ruleMark ? fixedAnnotationDisplay[ruleMark] : null;
+  }
+  if (ruleMark !== "outpatient+night" || shifts.length !== 1) return null;
+  if (storedPreference !== ruleMark && manualPreference !== ruleMark) return null;
+  if (shifts[0] === "outpatient") return { label: "门诊夜班（待排）" };
+  if (shifts[0] === "outpatient-night") return { label: "门诊白班（待排）" };
+  return null;
 }
 const assistantDailyCaps = {
   "xray-teaching": 2,
@@ -933,13 +939,14 @@ function serializePreference({ content, tone }) {
   return [content, tone].filter(Boolean).join("+");
 }
 
-function nextPreference(raw, action) {
+function nextPreference(raw, action, added) {
   if (action === "cancel") return "";
   const parsed = parsePreference(raw);
-  if (action === "day" || action === "night") {
-    if (parsed.tone === action) return serializePreference({ content: parsed.content });
-  } else if (parsed.content === action) {
-    return serializePreference({ tone: parsed.tone });
+  const isTone = action === "day" || action === "night";
+  const field = isTone ? "tone" : "content";
+  if (!added) {
+    if (parsed[field] === action) delete parsed[field];
+    return serializePreference(parsed);
   }
   if (["annual-leave", "rest", "expansion"].includes(action)) return action;
   const result = {
@@ -948,7 +955,7 @@ function nextPreference(raw, action) {
       : parsed.content,
     tone: parsed.tone,
   };
-  if (action === "day" || action === "night") {
+  if (isTone) {
     result.tone = action;
     if (action === "night" && result.content === "no-night") result.content = undefined;
   } else {
@@ -960,6 +967,7 @@ function nextPreference(raw, action) {
 
 function describePreference(raw) {
   const parsed = parsePreference(raw);
+  if (parsed.content === "outpatient" && parsed.tone === "night") return "门诊白班＋门诊夜班";
   const labels = [];
   if (parsed.content) labels.push(annotationLabels[parsed.content] || parsed.content);
   if (parsed.tone) labels.push(annotationLabels[parsed.tone] || parsed.tone);
@@ -978,9 +986,10 @@ function manualAnnotationVersionKey(periodKey = currentPeriodKey) {
   return `manual:${annotationKeyFor(periodKey)}`;
 }
 
-function legacyManualPreferences(values) {
+function legacyManualPreferences(values, fixedMarks = {}) {
   const retained = new Set(['rest', 'no-night', 'annual-leave', 'expansion', 'management', 'outpatient', 'outpatient-night', 'outpatient-follow']);
   return Object.fromEntries(Object.entries(values || {}).flatMap(([key, value]) => {
+    if (value && value === fixedMarks[key]) return [[key, value]];
     const parsed = parsePreference(value);
     return retained.has(parsed.content) ? [[key, serializePreference({ content: parsed.content })]] : [];
   }));
@@ -995,9 +1004,9 @@ async function fetchManualPreferences(periodKey, legacy, refresh = false) {
   } catch {
     manualAnnotationSourceErrors.add(periodKey);
     if (manualAnnotationsByPeriod.has(periodKey)) return cloneData(manualAnnotationsByPeriod.get(periodKey));
-    return legacyManualPreferences(legacy);
   }
-  return legacyManualPreferences(legacy);
+  const dates = new Set(Object.keys(legacy || {}).map(key => key.split("::")[1]).filter(Boolean));
+  return legacyManualPreferences(legacy, fixedAnnotationsForDates(dates));
 }
 
 function setManualPreference(key, value) {
@@ -1030,6 +1039,15 @@ function manualTooltipHTML(custom) {
     : custom.manualAnnotation ? `<br>标注：${escape(custom.manualAnnotation)}` : '';
   const issues = (custom.issues || []).map(issue => `<div class="heatmap-tip-issue is-${issue.level}">${escape(issue.text)}</div>`).join('');
   return `<b>${escape(custom.personLabel)}</b><br>${escape(custom.dateLabel)}<br>${escape(custom.actualShifts || '无排班')}${annotation}${issues ? `<div class="heatmap-tip-issues">${issues}</div>` : ''}`;
+}
+
+// 优先使用手动的休息约束。其他班次的颜色由实际排班决定。
+function heatmapPreferenceForCell(stored, manual) {
+  const manualContent = parsePreference(manual).content;
+  if (manualContent === "rest" || manualContent === "no-night") return manual;
+  const storedContent = parsePreference(stored).content;
+  if (manualContent && (storedContent === "rest" || storedContent === "no-night")) return "";
+  return stored;
 }
 
 function updateAnnotationToolbar() {
@@ -1103,8 +1121,12 @@ function applyHeatmapAnnotation(person, dateKey) {
     return;
   }
   if (manualAssignModes.has(mode)) {
-    const existingManual = parsePreference(manualPreferences[key] || '');
-    const alreadyManual = mode === 'night' ? existingManual.tone === 'night' : existingManual.content === mode;
+    const manualBefore = manualPreferences[key] || "";
+    const existingManual = parsePreference(manualBefore);
+    const clinicPlan = (mode === "outpatient" || mode === "outpatient-night")
+      && (manualBefore || before) === "outpatient+night"
+      && fixedAnnotationsForDates([dateKey])[key] === "outpatient+night";
+    const alreadyManual = clinicPlan || (mode === "night" ? existingManual.tone === "night" : existingManual.content === mode);
     const existingColumn = manualColumnFor(person, mode);
     const alreadyScheduled = existingColumn && shiftsFor(person, dateKey).some(shift => modalityOfColumn(shift) === modalityOfColumn(existingColumn));
     const result = alreadyScheduled && !alreadyManual
@@ -1117,11 +1139,17 @@ function applyHeatmapAnnotation(person, dateKey) {
       updateAnnotationToolbar();
       return;
     }
-    const value = preferenceForTableToggle(before, mode, result.added);
-    if (value) preferences[key] = value;
-    else delete preferences[key];
-    setManualPreference(key, preferenceForTableToggle(manualPreferences[key] || '', mode, result.added));
-    syncHeatmapPreference(person, dateKey);
+    if (clinicPlan) {
+      // 手动排入或撤下一个门诊班，不改变仍待落实的固定白加夜要求。
+      preferences[key] = "outpatient+night";
+      setManualPreference(key, "outpatient+night");
+    } else {
+      const value = preferenceForTableToggle(before, mode, result.added);
+      if (value) preferences[key] = value;
+      else delete preferences[key];
+      setManualPreference(key, preferenceForTableToggle(manualBefore, mode, result.added));
+      syncHeatmapPreference(person, dateKey);
+    }
     const actionLabel = result.added ? "已排入" : "已撤销";
     heatmapSwapStatus = `${person} ${dateLabel(dateKey).day}${actionLabel}“${annotationLabels[mode]}”`;
     annotationStatus = `${heatmapSwapStatus}，正在自动同步…`;
@@ -1135,15 +1163,14 @@ function applyHeatmapAnnotation(person, dateKey) {
     else updateAnnotationToolbar();
     return;
   }
-  const value = nextPreference(preferences[key], mode);
+  const manualBefore = manualPreferences[key] || "";
+  const displayedBefore = heatmapPreferenceForCell(before, manualBefore);
+  const selected = parsePreference(manualBefore || displayedBefore);
+  const removed = mode === "cancel" || ((mode === "day" || mode === "night") ? selected.tone : selected.content) === mode;
+  const value = nextPreference(displayedBefore, mode, !removed);
   if (value) preferences[key] = value;
   else delete preferences[key];
-  setManualPreference(key, nextPreference(manualPreferences[key] || '', mode));
-  const removed = mode === "cancel" || (before && value !== before && (
-    (mode === "day" || mode === "night")
-      ? parsePreference(before).tone === mode
-      : parsePreference(before).content === mode
-  ));
+  setManualPreference(key, nextPreference(manualBefore, mode, !removed));
   heatmapSwapStatus = mode === "cancel"
     ? `${person} ${dateLabel(dateKey).day}已取消全部指定`
     : `${person} ${dateLabel(dateKey).day}${removed ? "已取消" : "已指定"}“${annotationLabels[mode]}”`;
@@ -1650,13 +1677,15 @@ function renderHeatmap() {
   const shiftLabels = Object.fromEntries(columns);
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
-  const draftMarks = isAnnotationDraft(schedule) ? fixedAnnotationsForDates(heatmapDates) : {};
+  const fixedMarks = fixedAnnotationsForDates(heatmapDates);
   const points = visiblePeople.flatMap((person, personIndex) => heatmapDates.map((dateKey, dateIndex) => {
     const x = dateIndex + Math.floor(dateIndex / 7);
     const shifts = shiftsFor(person, dateKey);
     const key = `${person}::${dateKey}`;
-    const preference = preferences[key];
-    const planned = !shifts.length && draftMarks[key] === preference ? fixedAnnotationDisplay[preference] : null;
+    const stored = preferences[key];
+    const manual = manualPreferences[key];
+    const preference = heatmapPreferenceForCell(stored, manual);
+    const planned = pendingFixedAnnotation(fixedMarks[key], stored, manual, shifts);
     const effective = effectivePreference(preference, shifts);
     const parsed = parsePreference(effective);
     const restHonored = parsed.content === "rest" && shifts.length === 0;
