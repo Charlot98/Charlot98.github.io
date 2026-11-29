@@ -24,6 +24,7 @@ let nightOrderRankByPerson = new Map();
 /** 助理热力图标签对应总表列，依据助理待排班人员名单。 */
 let assistantManualColumns = {};
 let xrayTeachingFirstYear = new Set();
+let fixedAnnotationRules = [];
 function applyRoster(roster) {
   groups = roster.groups || [];
   const namesOf = (...groupNames) => groups.filter(([group]) => groupNames.includes(group)).flatMap(([, names]) => names);
@@ -38,7 +39,39 @@ function applyRoster(roster) {
   )));
   assistantManualColumns = roster.assistantManualColumns || {};
   xrayTeachingFirstYear = new Set(roster.xrayTeachingFirstYear || []);
+  fixedAnnotationRules = Array.isArray(roster.formalFixedAnnotations) ? roster.formalFixedAnnotations : [];
   configureUltrasound(roster.ultrasound || {});
+}
+
+const fixedAnnotationDisplay = {
+  rest: { marker: "休", category: "rest", label: "普休" },
+  management: { marker: "管", category: "other", label: "管理" },
+  outpatient: { marker: "门", category: "other", label: "门诊白班" },
+  "outpatient+night": { marker: "门夜", category: "outpatient-double", label: "门诊白班＋门诊夜班" },
+  day: { marker: "班", category: "day", label: "固定出勤" },
+};
+
+function fixedAnnotationsForDates(dateKeys) {
+  const marks = {};
+  for (const rule of fixedAnnotationRules) {
+    if (!rule || !groupByPerson.has(rule.person) || !Object.hasOwn(fixedAnnotationDisplay, rule.mark)) continue;
+    if (!Number.isInteger(rule.weekday) || rule.weekday < 0 || rule.weekday > 6) continue;
+    const anchor = rule.alternateFrom ? Date.parse(`${rule.alternateFrom}T00:00:00Z`) : null;
+    if (anchor !== null && !Number.isFinite(anchor)) continue;
+    for (const dateKey of dateKeys) {
+      const date = new Date(`${dateKey}T00:00:00Z`);
+      if (date.getUTCDay() !== rule.weekday) continue;
+      if (anchor !== null && (date.getTime() - anchor) % (14 * 86400000) !== 0) continue;
+      marks[`${rule.person}::${dateKey}`] = rule.mark;
+    }
+  }
+  return marks;
+}
+
+function isAnnotationDraft(scheduleData) {
+  return Object.values(scheduleData).every(day => Object.entries(day).every(([role, names]) =>
+    !names?.length || ["annual-leave", "expansion", "rest", "no-night"].includes(role)
+  ));
 }
 const assistantDailyCaps = {
   "xray-teaching": 2,
@@ -992,7 +1025,9 @@ function moveManualManagementAnnotation(source, targetDateKey, targetColumnId) {
 function manualTooltipHTML(custom) {
   if (!custom || annotationMode) return false;
   const escape = value => String(value || '').replace(/[&<>"']/g, character => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[character]));
-  const annotation = custom.manualAnnotation ? `<br>标注：${escape(custom.manualAnnotation)}` : '';
+  const annotation = custom.plannedAnnotation
+    ? `<br>规则标注：${escape(custom.plannedAnnotation)}`
+    : custom.manualAnnotation ? `<br>标注：${escape(custom.manualAnnotation)}` : '';
   const issues = (custom.issues || []).map(issue => `<div class="heatmap-tip-issue is-${issue.level}">${escape(issue.text)}</div>`).join('');
   return `<b>${escape(custom.personLabel)}</b><br>${escape(custom.dateLabel)}<br>${escape(custom.actualShifts || '无排班')}${annotation}${issues ? `<div class="heatmap-tip-issues">${issues}</div>` : ''}`;
 }
@@ -1615,14 +1650,17 @@ function renderHeatmap() {
   const shiftLabels = Object.fromEntries(columns);
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
+  const draftMarks = isAnnotationDraft(schedule) ? fixedAnnotationsForDates(heatmapDates) : {};
   const points = visiblePeople.flatMap((person, personIndex) => heatmapDates.map((dateKey, dateIndex) => {
     const x = dateIndex + Math.floor(dateIndex / 7);
     const shifts = shiftsFor(person, dateKey);
-    const preference = preferences[`${person}::${dateKey}`];
+    const key = `${person}::${dateKey}`;
+    const preference = preferences[key];
+    const planned = !shifts.length && draftMarks[key] === preference ? fixedAnnotationDisplay[preference] : null;
     const effective = effectivePreference(preference, shifts);
     const parsed = parsePreference(effective);
     const restHonored = parsed.content === "rest" && shifts.length === 0;
-    const category = mainHeatmapCategory(preference, shifts);
+    const category = planned?.category || mainHeatmapCategory(preference, shifts);
     const swapCategory = swapCategoryFor(person, dateKey);
     const isSwapSelected = Boolean(heatmapSwapSource
       && person === heatmapSwapSource.person
@@ -1672,11 +1710,12 @@ function renderHeatmap() {
         person,
         personLabel: displayReportName(person, shifts.find((shift) => shift.startsWith("us-")) || ""),
         manualAnnotation: describePreference(manualPreferenceForCell(person, dateKey)),
+        plannedAnnotation: planned?.label || "",
         actualShifts: labels.join("、"),
         dateKey,
         dateLabel: `${day} ${weekday}`,
         issues,
-        marker: mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
+        marker: planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
         noNight: parsed.content === "no-night",
         conflict: hasWhiteConflict,
         category: swapCategory,
@@ -2721,7 +2760,7 @@ function periodKeyFrom(start, weeks) {
 async function createNextPeriod(periodKey) {
   if (!canEdit && !(await enterEditorMode())) return false;
   await ScheduleApi.ensureAccess();
-  const cloudVersions = await fetchCloudVersions().catch(() => []);
+  const cloudVersions = await fetchCloudVersions();
   const existing = cloudVersions.find((item) => item.periodKey === periodKey);
   if (existing) {
     if (!versions.some((item) => item.id === existing.id)) versions = [existing, ...versions];
@@ -2738,7 +2777,7 @@ async function createNextPeriod(periodKey) {
     periodKey,
     savedAt: new Date().toISOString(),
     ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
-    preferences: {},
+    preferences: fixedAnnotationsForDates(Object.keys(blank)),
     schedule: blank,
   };
   const result = await ScheduleApi.createVersion(payload);
