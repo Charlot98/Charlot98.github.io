@@ -414,6 +414,9 @@ function canMoveAssignment(source, targetDateKey, targetColumnId) {
   if (!canEdit || !source || !schedule[targetDateKey] || !schedule[source.dateKey]?.[source.columnId]?.includes(source.person)) return false;
   if ((schedule[targetDateKey][storedTarget] || []).includes(source.person)) return false;
   if (ultrasoundSupervisionEnabled && !canMoveSupervisedAssignment(schedule, source, targetDateKey, storedTarget)) return false;
+  const targetMark = parsePreference(preferences[`${source.person}::${targetDateKey}`]).content;
+  if (targetDateKey !== source.dateKey && ["rest", "annual-leave", "expansion"].includes(targetMark)
+    && storedTarget !== targetMark) return false;
   if (isNightColumn(source.columnId)) {
     const sameWeek = weekNumber(source.dateKey) === weekNumber(targetDateKey);
     const outgoingNight = source.dateKey === targetDateKey ? source.columnId : undefined;
