@@ -3710,4 +3710,4 @@ window.addEventListener("keydown", (event) => {
   if (undo) undoScheduleEdit();
   else redoScheduleEdit();
 });
-initializeAccessMode().finally(init);
+init();
