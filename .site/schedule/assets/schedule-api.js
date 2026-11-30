@@ -174,6 +174,9 @@
       expiresAt: payload.expiresAt || '',
       account: payload.account || credentials.username || '',
     });
+    window.dispatchEvent?.(new CustomEvent('schedule-access-paired', {
+      detail: { authenticated: true, canEdit: payload.canEdit },
+    }));
     return token;
   }
 
@@ -265,7 +268,7 @@
     if (payload.account) {
       saveToken(token, { ...meta, account: payload.account, expiresAt: payload.expiresAt || meta.expiresAt || '' });
     }
-    return { authenticated: true, expiresAt: payload.expiresAt || '', account: payload.account || '' };
+    return { authenticated: true, canEdit: payload.canEdit, expiresAt: payload.expiresAt || '', account: payload.account || '' };
   }
 
   async function getRoster() {
