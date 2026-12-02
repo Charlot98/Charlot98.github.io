@@ -157,6 +157,7 @@
         <h2 id="rulesPanelTitle">排班规则</h2>
         <div class="rules-actions">
           <span class="rules-status" aria-live="polite"></span>
+          <button type="button" class="rules-download" hidden>下载</button>
           <button type="button" class="rules-edit" hidden>编辑</button>
           <button type="button" class="rules-cancel" hidden>取消</button>
           <button type="button" class="rules-save primary" hidden>保存</button>
@@ -178,6 +179,7 @@
   const status = overlay.querySelector('.rules-status');
   const editor = overlay.querySelector('.rules-editor');
   const content = overlay.querySelector('.rules-content');
+  const downloadButton = overlay.querySelector('.rules-download');
   const editButton = overlay.querySelector('.rules-edit');
   const cancelButton = overlay.querySelector('.rules-cancel');
   const saveButton = overlay.querySelector('.rules-save');
@@ -215,6 +217,7 @@
     }));
     panel.classList.toggle('is-editing', editing);
     editor.hidden = !editing;
+    downloadButton.hidden = !doc;
     editButton.hidden = !canEditRules || editing || !doc;
     cancelButton.hidden = !editing;
     saveButton.hidden = !editing;
@@ -289,6 +292,19 @@
     if (!link) return;
     event.preventDefault();
     selectDoc(link.dataset.ruleLink);
+  });
+
+  downloadButton.addEventListener('click', () => {
+    const doc = activeDoc();
+    if (!doc || !canViewRules()) return;
+    const url = URL.createObjectURL(new Blob([doc.content], { type: 'text/markdown;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${doc.slug}.md`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
 
   editButton.addEventListener('click', () => {
