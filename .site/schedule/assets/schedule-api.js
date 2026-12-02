@@ -360,6 +360,20 @@
     return readJson(response, '彻底删除版本失败');
   }
 
+  async function listComments() {
+    const response = await apiFetch('comments');
+    return readJson(response, '读取留言失败');
+  }
+
+  async function createComment(body) {
+    const response = await apiFetch('comments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ body }),
+    });
+    return readJson(response, '提交留言失败');
+  }
+
   global.ScheduleApi = {
     fetch: apiFetch,
     ensureAccess,
@@ -378,6 +392,8 @@
     trashVersion,
     restoreVersion,
     purgeVersion,
+    listComments,
+    createComment,
     endpoint: apiUrl,
     hasToken: () => Boolean(readToken()),
     currentAccount,
