@@ -25,7 +25,11 @@ let nightOrderRankByPerson = new Map();
 let assistantManualColumns = {};
 let xrayTeachingFirstYear = new Set();
 let fixedAnnotationRules = [];
+let weeklyQuotas = {};
+let quotaExceptionKeys = new Set();
 function applyRoster(roster) {
+  weeklyQuotas = roster.weeklyQuotas || {};
+  quotaExceptionKeys = new Set((roster.quotaExceptions || []).map(({ person, weekStart }) => `${person}::${weekStart}`));
   groups = roster.groups || [];
   const namesOf = (...groupNames) => groups.filter(([group]) => groupNames.includes(group)).flatMap(([, names]) => names);
   people = groups.flatMap(([, names]) => names);
@@ -1640,6 +1644,40 @@ function alignHeatmapDateLabels(chart, axis) {
   });
 }
 
+// 白班不足但本周未标普休的日子都已上班时，视为标注造成的正常少排。
+function getQuotaWeekIssues(currentDates) {
+  const issues = new Map();
+  for (let start = 0; start < currentDates.length; start += 7) {
+    const weekDates = currentDates.slice(start, start + 7);
+    Object.entries(weeklyQuotas).forEach(([person, quota]) => {
+      if (!people.includes(person) || quotaExceptionKeys.has(`${person}::${weekDates[0]}`)) return;
+      let white = 0;
+      let night = 0;
+      let available = 0;
+      const nightOnly = [];
+      weekDates.forEach((dateKey) => {
+        const hasWhite = whiteShiftIdsFor(person, dateKey).length > 0;
+        const hasNight = nightShiftIdsFor(person, dateKey).length > 0;
+        const rested = parsePreference(preferences[`${person}::${dateKey}`]).content === "rest"
+          || Boolean(schedule[dateKey]?.rest?.includes(person));
+        if (hasWhite) white += 1;
+        if (hasNight) night += 1;
+        if (hasNight && !hasWhite) nightOnly.push(dateKey);
+        if (!rested || hasWhite) available += 1;
+      });
+      const restLimited = white < quota.white && white >= available;
+      const texts = [];
+      if (white > quota.white || (white < quota.white && !restLimited)
+        || (!restLimited && night !== quota.night) || (restLimited && night > quota.night)) {
+        texts.push(`本周${white}白${night}夜，配额${quota.white}白${quota.night}夜`);
+      }
+      nightOnly.forEach((dateKey) => texts.push(`${dateLabel(dateKey).day}夜班当天无白班`));
+      if (texts.length) weekDates.forEach((dateKey) => issues.set(`${person}::${dateKey}`, texts.join("；")));
+    });
+  }
+  return issues;
+}
+
 function renderHeatmap() {
   updateHeatmapSwapStatus();
   const currentDates = Object.keys(schedule).sort();
@@ -1647,6 +1685,7 @@ function renderHeatmap() {
   const streakSeverityByCell = getStreakSeverityByCell(currentDates);
   const nightStreakByCell = getNightStreakByCell(currentDates);
   const doubleWeekendNightCells = getDoubleWeekendNightCells(currentDates);
+  const quotaWeekIssues = getQuotaWeekIssues(currentDates);
   const axisCategories = heatmapDates.flatMap((dateKey, dateIndex) => (
     dateIndex > 0 && dateIndex % 7 === 0
       ? ["", String(new Date(`${dateKey}T00:00:00`).getDate())]
@@ -1708,6 +1747,7 @@ function renderHeatmap() {
     const streakSeverity = streak?.level;
     const nightStreakLength = nightStreakByCell.get(`${person}::${dateKey}`);
     const doubleWeekendNight = doubleWeekendNightCells.has(`${person}::${dateKey}`);
+    const quotaWeekIssue = quotaWeekIssues.get(`${person}::${dateKey}`);
     const hasWhiteConflict = whiteShiftIdsFor(person, dateKey).length > 1;
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
@@ -1726,6 +1766,7 @@ function renderHeatmap() {
       },
       nightStreakLength && { level: "danger", text: `连续夜班${nightStreakLength}天` },
       doubleWeekendNight && { level: "danger", text: "双周末夜班" },
+      quotaWeekIssue && { level: "warn", text: quotaWeekIssue },
     ].filter(Boolean);
     const pointClassName = isSwapSelected ? "heatmap-swap-selected"
       : isSwapCandidate ? "heatmap-swap-candidate"
@@ -1734,6 +1775,7 @@ function renderHeatmap() {
           (category === "rest" || (parsed.content === "no-night" && !shifts.length)) ? "heatmap-clear-fill" : "",
           nightStreakLength ? "night-streak" : streakSeverity || "",
           doubleWeekendNight ? "weekend-night-border" : "",
+          quotaWeekIssue && !nightStreakLength && !streakSeverity && !doubleWeekendNight ? "quota-week-border" : "",
         ].filter(Boolean).join(" ");
     return {
       x,
