@@ -374,6 +374,20 @@
     return readJson(response, '提交留言失败');
   }
 
+  async function getRules() {
+    const response = await apiFetch('rules');
+    return readJson(response, '读取排班规则失败');
+  }
+
+  async function saveRule(slug, content, baseRevision) {
+    const response = await apiFetch(`rules/${encodeURIComponent(slug)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, baseRevision }),
+    });
+    return readJson(response, '保存排班规则失败');
+  }
+
   global.ScheduleApi = {
     fetch: apiFetch,
     ensureAccess,
@@ -394,6 +408,8 @@
     purgeVersion,
     listComments,
     createComment,
+    getRules,
+    saveRule,
     endpoint: apiUrl,
     hasToken: () => Boolean(readToken()),
     currentAccount,
