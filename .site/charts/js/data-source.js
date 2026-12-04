@@ -149,6 +149,8 @@
         .select(columnList, includeCount ? { count: 'exact' } : undefined)
         .range(start, start + PAGE_SIZE - 1);
       if (spec.filter) query = query.eq(spec.filter[0], spec.filter[1]);
+      if (spec.afterMonth) query = query.gt('stat_month', spec.afterMonth);
+      if (spec.projectName) query = query.eq('project_name', spec.projectName);
       if (spec.order) query = query.order(spec.order, { ascending: true });
       if (spec.table !== 'doctors') query = query.order('id', { ascending: true });
       stats.pageRequests += 1;
@@ -219,6 +221,18 @@
     if (yearMatch) spec = sources['csv/doctor_workload.csv'];
     if (!spec) throw new Error('未配置Supabase数据源：' + key);
     var rows = await fetchAll(spec);
+    if (spec.table === 'modality_monthly_workload' && rows.length) {
+      var modality = spec.filter[1];
+      var totals = await fetchAll({
+        table: 'project_doctor_monthly', order: 'stat_month', filter: spec.filter,
+        afterMonth: rows[rows.length - 1].stat_month,
+        projectName: modality.toUpperCase() + '报告、审核总数',
+        columns: {stat_month: '', doctor_name: '', report_count: '', review_count: '', total_count: ''}
+      });
+      totals.forEach(function (row) {
+        rows.push(Object.assign({}, row, {case_count: row.total_count}));
+      });
+    }
     if (yearMatch) rows = rows.filter(function (row) { return String(row.stat_date).slice(0, 4) === yearMatch[1]; });
     return toCSV(rows, spec.columns);
   }
