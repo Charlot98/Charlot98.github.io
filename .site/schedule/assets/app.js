@@ -372,7 +372,7 @@ function renderTable(dateKeys = null) {
       const content = entries.map((entry) => entry.length > 1
         ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
         : chip(entry[0])).join("");
-      return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+      return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
     }).join("");
     const rowContent = `<th><strong>${day}</strong><span>${weekday}</span></th>${cells}`;
     if (partial) {
