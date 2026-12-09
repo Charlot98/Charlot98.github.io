@@ -15,7 +15,7 @@
     <title>科室排班总览</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=54" />
+    <link rel="stylesheet" href="./assets/styles.css?v=55" />
   </head>
   <body>
     <main class="app-shell">
@@ -51,8 +51,8 @@
         <button class="secondary-button" id="delete-version-button" type="button" hidden>删除此版本</button>
         <button class="secondary-button" id="recycle-bin-button" type="button" hidden>回收站</button>
         <label class="search-field">
-          <span>查找人员</span>
-          <input id="person-search" type="search" placeholder="输入姓名" autocomplete="off" />
+          <span>查找人员 <kbd>Ctrl/⌘ K</kbd></span>
+          <input id="person-search" type="search" placeholder="姓名 / 缩写 / 拼音" autocomplete="off" />
         </label>
         <button class="secondary-button history-button" id="undo-button" type="button" disabled aria-label="撤回" title="撤回（Ctrl+Z 或 ⌘Z）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -165,6 +165,6 @@
     <script src="./assets/schedule-api.js?v=14"></script>
     <script src="./assets/comments.js?v=1"></script>
     <script src="./assets/rules.js?v=2"></script>
-    <script type="module" src="./assets/app.js?v=155"></script>
+    <script type="module" src="./assets/app.js?v=156"></script>
   </body>
 </html>

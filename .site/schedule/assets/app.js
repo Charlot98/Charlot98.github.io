@@ -45,6 +45,36 @@ function applyRoster(roster) {
   xrayTeachingFirstYear = new Set(roster.xrayTeachingFirstYear || []);
   fixedAnnotationRules = Array.isArray(roster.formalFixedAnnotations) ? roster.formalFixedAnnotations : [];
   configureUltrasound(roster.ultrasound || {});
+  personSearchIndex = new Map(people.map((name) => [name, buildPersonSearchKeys(name)]));
+}
+
+function buildPersonSearchKeys(name) {
+  const syllables = Array.from(name).map((char) => PERSON_PINYIN[char] || "");
+  return {
+    initials: syllables.map((syllable) => syllable.charAt(0)).join(""),
+    pinyin: syllables.join(""),
+  };
+}
+
+function personMatchesQuery(name, raw = query) {
+  const text = String(raw || "").trim();
+  if (!text || !name) return false;
+  if (name.includes(text)) return true;
+  const ascii = text.toLowerCase();
+  if (!/^[a-z]+$/.test(ascii)) return false;
+  const keys = personSearchIndex.get(name) || buildPersonSearchKeys(name);
+  return keys.initials.includes(ascii) || keys.pinyin.includes(ascii);
+}
+
+function matchedPeopleForQuery() {
+  if (!String(query || "").trim()) return new Set();
+  return new Set(people.filter((name) => personMatchesQuery(name)));
+}
+
+function scrollToSearchMatch() {
+  const chip = document.querySelector("#schedule-table .person-chip.match");
+  if (!chip) return;
+  chip.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 const fixedAnnotationDisplay = {
@@ -148,6 +178,8 @@ let versions = [];
 let currentVersion = null;
 let currentPeriodKey = "";
 let query = "";
+let personSearchIndex = new Map();
+const PERSON_PINYIN = {"丛":"cong","于":"yu","亦":"yi","付":"fu","伊":"yi","俊":"jun","兆":"zhao","全":"quan","军":"jun","冯":"feng","刘":"liu","利":"li","博":"bo","可":"ke","吴":"wu","姝":"shu","娜":"na","婕":"jie","婷":"ting","嫣":"yan","安":"an","家":"jia","川":"chuan","张":"zhang","彭":"peng","徐":"xu","志":"zhi","思":"si","怡":"yi","慜":"min","慧":"hui","懿":"yi","成":"cheng","戴":"dai","扬":"yang","明":"ming","晓":"xiao","曲":"qu","李":"li","杨":"yang","杰":"jie","析":"xi","林":"lin","梁":"liang","梅":"mei","榕":"rong","欣":"xin","段":"duan","江":"jiang","沈":"shen","涵":"han","淳":"chun","烨":"ye","爽":"shuang","王":"wang","珊":"shan","琪":"qi","琳":"lin","瑞":"rui","璇":"xuan","璐":"lu","白":"bai","睿":"rui","祥":"xiang","秋":"qiu","竻":"le","艺":"yi","芳":"fang","芷":"zhi","苏":"su","若":"ruo","莹":"ying","萌":"meng","蓝":"lan","蕾":"lei","袁":"yuan","诗":"shi","赵":"zhao","越":"yue","路":"lu","轩":"xuan","邈":"miao","邝":"kuang","铭":"ming","镜":"jing","闫":"yan","闻":"wen","阳":"yang","陈":"chen","雨":"yu","雪":"xue","雯":"wen","马":"ma","龙":"long"};
 let heatmapChart = null;
 let roomChart = null;
 let weekendStatsChart = null;
@@ -328,15 +360,14 @@ function renderTable(dateKeys = null) {
       const isCoordination = id === coordinationColumnId;
       const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
       const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
-      const roster = isCoordination ? coordinationEntries(schedule[dateKey]).filter(({ name }) => !query || name.includes(query)) : null;
+      const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
       const pairs = dayPairs.filter((pair) => pair.room === id);
-      const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []).filter((name) => !query || name.includes(query)
-        || pairs.some((pair) => (pair.teacher === name || pair.learner === name) && (pair.teacher.includes(query) || pair.learner.includes(query))));
+      const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
       const names = id === "night" ? sortNightRoster(rawNames) : rawNames;
       const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
       const nightLike = id === "night" || id === "outpatient-night";
       const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
-      const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${query && name.includes(query) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
+      const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${personMatchesQuery(name) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
       const entries = ultrasoundSupervisionEnabled && id.startsWith("us-room-") ? roomRosterEntries(schedule[dateKey], id, names) : names.map((name) => [name]);
       const content = entries.map((entry) => entry.length > 1
         ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
@@ -361,7 +392,12 @@ function updateTableStatus(conflictKeys = getWhiteShiftConflictKeys()) {
   const status = document.querySelector("#table-filter-state");
   const conflictMessage = conflictKeys.size ? ` · ${conflictKeys.size}处同日多白班冲突` : "";
   const supervisionMessage = supervisionWarnings.length ? ` · ${supervisionWarnings.length}名报告人员待配带教` : "";
-  status.textContent = `${query ? `仅显示“${query}” · ` : ""}${tableStatus}${conflictMessage}${supervisionMessage}`;
+  const matched = matchedPeopleForQuery();
+  const searchMessage = !query ? ""
+    : matched.size === 0 ? `未找到“${query}” · `
+      : matched.size <= 3 ? `已高亮 ${[...matched].join("、")} · `
+        : `已高亮 ${matched.size} 人 · `;
+  status.textContent = `${searchMessage}${tableStatus}${conflictMessage}${supervisionMessage}`;
   status.classList.toggle("has-conflicts", conflictKeys.size > 0);
 }
 
@@ -1686,6 +1722,7 @@ function renderHeatmap() {
   const nightStreakByCell = getNightStreakByCell(currentDates);
   const doubleWeekendNightCells = getDoubleWeekendNightCells(currentDates);
   const quotaWeekIssues = getQuotaWeekIssues(currentDates);
+  const searchMatchedPeople = matchedPeopleForQuery();
   const axisCategories = heatmapDates.flatMap((dateKey, dateIndex) => (
     dateIndex > 0 && dateIndex % 7 === 0
       ? ["", String(new Date(`${dateKey}T00:00:00`).getDate())]
@@ -1748,6 +1785,7 @@ function renderHeatmap() {
     const nightStreakLength = nightStreakByCell.get(`${person}::${dateKey}`);
     const doubleWeekendNight = doubleWeekendNightCells.has(`${person}::${dateKey}`);
     const quotaWeekIssue = quotaWeekIssues.get(`${person}::${dateKey}`);
+    const searchMatched = searchMatchedPeople.has(person);
     const hasWhiteConflict = whiteShiftIdsFor(person, dateKey).length > 1;
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
@@ -1767,6 +1805,7 @@ function renderHeatmap() {
       nightStreakLength && { level: "danger", text: `连续夜班${nightStreakLength}天` },
       doubleWeekendNight && { level: "danger", text: "双周末夜班" },
       quotaWeekIssue && { level: "warn", text: quotaWeekIssue },
+      searchMatched && { level: "warn", text: "检索匹配" },
     ].filter(Boolean);
     const pointClassName = isSwapSelected ? "heatmap-swap-selected"
       : isSwapCandidate ? "heatmap-swap-candidate"
@@ -1776,6 +1815,7 @@ function renderHeatmap() {
           nightStreakLength ? "night-streak" : streakSeverity || "",
           doubleWeekendNight ? "weekend-night-border" : "",
           quotaWeekIssue && !nightStreakLength && !streakSeverity && !doubleWeekendNight ? "quota-week-border" : "",
+          searchMatched && !nightStreakLength && !streakSeverity && !doubleWeekendNight && !quotaWeekIssue ? "search-match-border" : "",
         ].filter(Boolean).join(" ");
     return {
       x,
@@ -2456,7 +2496,7 @@ function calendarDefaultPerson() {
   if (!searched) return people[0];
   const exact = people.find((person) => person === searched);
   if (exact) return exact;
-  const matches = people.filter((person) => person.includes(searched));
+  const matches = people.filter((person) => personMatchesQuery(person, searched));
   return matches.length === 1 ? matches[0] : people[0];
 }
 
@@ -3446,6 +3486,7 @@ document.querySelector("#person-search").addEventListener("input", (event) => {
   query = event.target.value.trim();
   renderTable();
   renderHeatmap();
+  if (query) requestAnimationFrame(scrollToSearchMatch);
 });
 const scheduleTable = document.querySelector("#schedule-table");
 scheduleTable.addEventListener("dragstart", (event) => {
@@ -3743,11 +3784,18 @@ window.addEventListener("resize", () => {
 document.querySelector("#undo-button").addEventListener("click", undoScheduleEdit);
 document.querySelector("#redo-button").addEventListener("click", redoScheduleEdit);
 window.addEventListener("keydown", (event) => {
+  const meta = event.metaKey || event.ctrlKey;
+  const key = event.key.toLowerCase();
+  if (meta && !event.altKey && key === "k") {
+    event.preventDefault();
+    const input = document.querySelector("#person-search");
+    input.focus();
+    input.select();
+    return;
+  }
   const typing = event.target.closest("input, textarea, select, [contenteditable='true']");
   if (typing) return;
-  const meta = event.metaKey || event.ctrlKey;
   if (!meta || event.altKey) return;
-  const key = event.key.toLowerCase();
   const undo = key === "z" && !event.shiftKey;
   const redo = (key === "z" && event.shiftKey) || key === "y";
   if (!undo && !redo) return;
