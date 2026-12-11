@@ -374,6 +374,20 @@
     return readJson(response, '提交留言失败');
   }
 
+  async function updateCommentStatus(id, status) {
+    const response = await apiFetch('comments/' + encodeURIComponent(id), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status }),
+    });
+    return readJson(response, '更新留言状态失败');
+  }
+
+  async function deleteComment(id) {
+    const response = await apiFetch('comments/' + encodeURIComponent(id) + '/delete', { method: 'POST' });
+    return readJson(response, '删除留言失败');
+  }
+
   async function getRules() {
     const response = await apiFetch('rules');
     return readJson(response, '读取排班规则失败');
@@ -408,6 +422,8 @@
     purgeVersion,
     listComments,
     createComment,
+    updateCommentStatus,
+    deleteComment,
     getRules,
     saveRule,
     endpoint: apiUrl,

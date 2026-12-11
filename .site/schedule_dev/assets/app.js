@@ -1645,33 +1645,6 @@ function getStreakSeverityByCell(currentDates) {
   return severity;
 }
 
-function getNightStreakByCell(currentDates) {
-  const streaks = new Map();
-  const currentDateSet = new Set(currentDates);
-  const allDates = [...new Set([...Object.keys(boundaryNightByDate), ...currentDates])].sort();
-  people.forEach((person) => {
-    let run = [];
-    const flushRun = () => {
-      if (run.length >= 3) {
-        run.filter((dateKey) => currentDateSet.has(dateKey))
-          .forEach((dateKey) => streaks.set(`${person}::${dateKey}`, run.length));
-      }
-      run = [];
-    };
-    allDates.forEach((dateKey, index) => {
-      const previousDateKey = allDates[index - 1];
-      const hasDateGap = previousDateKey
-        && (new Date(`${dateKey}T00:00:00`) - new Date(`${previousDateKey}T00:00:00`)) !== 86400000;
-      if (hasDateGap) flushRun();
-      const onNight = schedule[dateKey] ? hasNightShift(person, dateKey) : (boundaryNightByDate[dateKey] || []).includes(person);
-      if (onNight) run.push(dateKey);
-      else flushRun();
-    });
-    flushRun();
-  });
-  return streaks;
-}
-
 function dateKeyPlusDay(dateKey, offsetDays) {
   const date = new Date(`${dateKey}T00:00:00`);
   date.setDate(date.getDate() + offsetDays);
@@ -1685,23 +1658,6 @@ function dateKeyPlusDay(dateKey, offsetDays) {
 function hasWeekendNightShift(person, dateKey) {
   const shifts = shiftsFor(person, dateKey);
   return shifts.includes("night") || shifts.includes("outpatient-night");
-}
-
-function getDoubleWeekendNightCells(currentDates) {
-  const marked = new Set();
-  const dateSet = new Set(currentDates);
-  const saturdays = currentDates.filter((dateKey) => new Date(`${dateKey}T00:00:00`).getDay() === 6);
-  people.forEach((person) => {
-    saturdays.forEach((saturday) => {
-      const sunday = dateKeyPlusDay(saturday, 1);
-      if (!dateSet.has(sunday)) return;
-      if (!shiftsFor(person, saturday).length || !shiftsFor(person, sunday).length) return;
-      for (const dateKey of [saturday, sunday]) {
-        if (hasWeekendNightShift(person, dateKey)) marked.add(`${person}::${dateKey}`);
-      }
-    });
-  });
-  return marked;
 }
 
 function mainHeatmapCategory(preference, shifts) {
@@ -1775,26 +1731,19 @@ function getQuotaWeekIssues(currentDates) {
     Object.entries(weeklyQuotas).forEach(([person, quota]) => {
       if (!people.includes(person) || quotaExceptionKeys.has(`${person}::${weekDates[0]}`)) return;
       let white = 0;
-      let night = 0;
       let available = 0;
-      const nightOnly = [];
       weekDates.forEach((dateKey) => {
         const hasWhite = whiteShiftIdsFor(person, dateKey).length > 0;
-        const hasNight = nightShiftIdsFor(person, dateKey).length > 0;
         const rested = parsePreference(preferences[`${person}::${dateKey}`]).content === "rest"
           || Boolean(schedule[dateKey]?.rest?.includes(person));
         if (hasWhite) white += 1;
-        if (hasNight) night += 1;
-        if (hasNight && !hasWhite) nightOnly.push(dateKey);
         if (!rested || hasWhite) available += 1;
       });
       const restLimited = white < quota.white && white >= available;
       const texts = [];
-      if (white > quota.white || (white < quota.white && !restLimited)
-        || (!restLimited && night !== quota.night) || (restLimited && night > quota.night)) {
-        texts.push(`本周${white}白${night}夜，配额${quota.white}白${quota.night}夜`);
+      if (white > quota.white || (white < quota.white && !restLimited)) {
+        texts.push(`本周${white}白，配额${quota.white}白`);
       }
-      nightOnly.forEach((dateKey) => texts.push(`${dateLabel(dateKey).day}夜班当天无白班`));
       if (texts.length) weekDates.forEach((dateKey) => issues.set(`${person}::${dateKey}`, texts.join("；")));
     });
   }
@@ -1825,8 +1774,6 @@ function renderHeatmap() {
   const currentDates = Object.keys(schedule).sort();
   const heatmapDates = currentDates;
   const streakSeverityByCell = getStreakSeverityByCell(currentDates);
-  const nightStreakByCell = getNightStreakByCell(currentDates);
-  const doubleWeekendNightCells = getDoubleWeekendNightCells(currentDates);
   const quotaWeekIssues = getQuotaWeekIssues(currentDates);
   const searchMatchedPeople = matchedPeopleForQuery();
   const axisCategories = heatmapDates.flatMap((dateKey, dateIndex) => (
@@ -1892,8 +1839,6 @@ function renderHeatmap() {
     const isSwapCandidate = isHeatmapSwapCandidate(person, dateKey, swapCategory);
     const streak = !campusHidden && streakSeverityByCell.get(`${person}::${dateKey}`);
     const streakSeverity = streak?.level;
-    const nightStreakLength = shifts.some(isNightColumn) ? nightStreakByCell.get(`${person}::${dateKey}`) : null;
-    const doubleWeekendNight = shifts.some(isNightColumn) && doubleWeekendNightCells.has(`${person}::${dateKey}`);
     const quotaWeekIssue = !campusHidden && quotaWeekIssues.get(`${person}::${dateKey}`);
     const searchMatched = searchMatchedPeople.has(person);
     const hasWhiteConflict = !campusHidden && whiteShiftIdsFor(person, dateKey).length > 1;
@@ -1912,8 +1857,6 @@ function renderHeatmap() {
         level: streak.level === "streak-over" ? "danger" : "warn",
         text: streak.level === "streak-over" ? `连续工作${streak.length}天，超过6天` : "连续工作6天",
       },
-      nightStreakLength && { level: "danger", text: `连续夜班${nightStreakLength}天` },
-      doubleWeekendNight && { level: "danger", text: "双周末夜班" },
       quotaWeekIssue && { level: "warn", text: quotaWeekIssue },
       searchMatched && { level: "warn", text: "检索匹配" },
     ].filter(Boolean);
@@ -1922,10 +1865,9 @@ function renderHeatmap() {
         : [
           isAuthenticated && swapCategory ? "heatmap-swap-ready" : "",
           (category === "rest" || (parsed.content === "no-night" && !shifts.length)) ? "heatmap-clear-fill" : "",
-          nightStreakLength ? "night-streak" : streakSeverity || "",
-          doubleWeekendNight ? "weekend-night-border" : "",
-          quotaWeekIssue && !nightStreakLength && !streakSeverity && !doubleWeekendNight ? "quota-week-border" : "",
-          searchMatched && !nightStreakLength && !streakSeverity && !doubleWeekendNight && !quotaWeekIssue ? "search-match-border" : "",
+          streakSeverity || "",
+          quotaWeekIssue && !streakSeverity ? "quota-week-border" : "",
+          searchMatched && !streakSeverity && !quotaWeekIssue ? "search-match-border" : "",
         ].filter(Boolean).join(" ");
     return {
       x,
@@ -1952,7 +1894,6 @@ function renderHeatmap() {
         category: swapCategory,
         swappable: isAuthenticated && Boolean(swapCategory),
         streakSeverity,
-        nightStreakLength,
       },
     };
   }));
@@ -3343,7 +3284,7 @@ function renderVersionOptions(selectedId) {
   const select = document.querySelector("#version-select");
   const periodKey = versions.find((item) => item.id === selectedId)?.periodKey || currentPeriodKey;
   const periodVersions = versions.filter((item) => !periodKey || item.periodKey === periodKey);
-  select.innerHTML = periodVersions.map((item) => `<option value="${item.id}">${item.label}</option>`).join("");
+  select.replaceChildren(...periodVersions.map((item) => new Option(item.label, item.id)));
   if (selectedId) select.value = selectedId;
   updatePeriodNav(periodKey);
 }
@@ -3367,7 +3308,13 @@ async function saveAsNewVersion() {
       currentVersion?.versionNumber || 0,
     ];
     const nextVersionNumber = Math.max(29, ...versionNumbers) + 1;
-    const label = nextScheduleLabel([...versions, ...cloudVersions], currentPeriodKey);
+    const defaultLabel = nextScheduleLabel([...versions, ...cloudVersions], currentPeriodKey);
+    const enteredLabel = window.prompt("为排班版本命名（最多60字）", defaultLabel);
+    if (enteredLabel === null) return;
+    const label = enteredLabel.trim() || defaultLabel;
+    if (label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) {
+      throw new Error("版本名称需为1至60字，且不能换行");
+    }
     const payload = currentPayload(nextVersionNumber, label);
     payload.status = "云端保存";
     const cloudResult = await ScheduleApi.createVersion(payload);
@@ -3396,7 +3343,7 @@ async function saveAsNewVersion() {
     renderTable();
   } finally {
     if (button) {
-      button.disabled = false;
+      button.disabled = !canEdit;
       button.textContent = originalText;
     }
   }
@@ -3704,7 +3651,7 @@ function renderRecycleList(items) {
   empty.hidden = items.length > 0;
   list.innerHTML = items.map((item) => `
     <li>
-      <span>${item.label}</span>
+      <span>${String(item.label).replace(/[&<>"\x27]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x27": "&#39;" })[char])}</span>
       <div class="recycle-actions">
         <button class="secondary-button recycle-purge" type="button" data-purge="${item.id}">删除</button>
         <button class="secondary-button recycle-restore" type="button" data-restore="${item.id}">恢复</button>

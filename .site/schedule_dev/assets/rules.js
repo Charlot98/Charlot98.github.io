@@ -5,6 +5,12 @@
   const badge = document.querySelector('#access-mode-badge');
   if (!api || !badge) return;
 
+  const rulesButton = document.createElement('button');
+  rulesButton.type = 'button';
+  rulesButton.textContent = '排班规则';
+  rulesButton.style.display = 'none';
+  badge.parentElement.appendChild(rulesButton);
+
   const GUEST_ACCOUNT = '1';
   let docs = [];
   let activeSlug = '';
@@ -19,6 +25,7 @@
 
   function syncBadge() {
     const allowed = canViewRules();
+    rulesButton.style.display = allowed ? '' : 'none';
     badge.classList.toggle('is-rules-link', allowed);
     if (allowed) {
       badge.setAttribute('role', 'button');
@@ -275,6 +282,7 @@
     await loadDocs();
   }
 
+  rulesButton.addEventListener('click', open);
   badge.addEventListener('click', open);
   badge.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {

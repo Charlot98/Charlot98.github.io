@@ -8,6 +8,7 @@
   const GUEST_ACCOUNT = '1';
   let comments = [];
   let loading = false;
+  let commentRevision = 0;
 
   const toggle = document.createElement('button');
   toggle.type = 'button';
@@ -67,6 +68,28 @@
     badge.hidden = open === 0;
   }
 
+  async function moderateComment(comment, nextStatus, buttons) {
+    if (api.currentAccount() !== 'admin') return;
+    if (!nextStatus && !window.confirm('确定删除这条留言？')) return;
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      const result = nextStatus
+        ? await api.updateCommentStatus(comment.id, nextStatus)
+        : await api.deleteComment(comment.id);
+      commentRevision++;
+      comments = nextStatus
+        ? comments.map(item => item.id === comment.id ? result.comment : item)
+        : comments.filter(item => item.id !== comment.id);
+      status.textContent = nextStatus ? '状态已更新' : '留言已删除';
+      renderList();
+    } catch (error) {
+      status.textContent = error.message || '留言操作失败';
+      if (error.status === 404) loadComments();
+    } finally {
+      buttons.forEach(button => { button.disabled = false; });
+    }
+  }
+
   function renderList() {
     list.replaceChildren(...comments.map((comment) => {
       const item = document.createElement('li');
@@ -80,8 +103,21 @@
       time.textContent = formatTime(comment.createdAt);
       const state = document.createElement('span');
       state.className = 'comment-state';
-      state.textContent = comment.status === 'resolved' ? '已处理' : '待处理';
+      state.textContent = comment.status === 'resolved' ? '已修改' : '待修改';
       meta.append(author, time, state);
+      if (api.currentAccount() === 'admin') {
+        const next = comment.status === 'resolved' ? 'open' : 'resolved';
+        const change = document.createElement('button');
+        const remove = document.createElement('button');
+        change.type = remove.type = 'button';
+        change.className = remove.className = 'secondary-button';
+        change.textContent = next === 'resolved' ? '标为已修改' : '标为待修改';
+        remove.textContent = '删除';
+        const buttons = [change, remove];
+        change.addEventListener('click', () => moderateComment(comment, next, buttons));
+        remove.addEventListener('click', () => moderateComment(comment, null, buttons));
+        meta.append(...buttons);
+      }
       const body = document.createElement('p');
       body.className = 'comment-body';
       body.textContent = comment.body;
@@ -101,8 +137,10 @@
   async function loadComments() {
     if (loading || !api.hasToken()) return;
     loading = true;
+    const revision = commentRevision;
     try {
       const payload = await api.listComments();
+      if (revision !== commentRevision) return;
       comments = Array.isArray(payload.comments) ? payload.comments : [];
       renderList();
     } catch (error) {
@@ -153,7 +191,8 @@
     status.textContent = '提交中…';
     try {
       const payload = await api.createComment(body);
-      if (payload.comment) comments = [payload.comment, ...comments];
+      commentRevision++;
+      if (payload.comment && !comments.some(item => item.id === payload.comment.id)) comments = [payload.comment, ...comments];
       textarea.value = '';
       status.textContent = '已提交';
       renderList();

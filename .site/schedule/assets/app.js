@@ -3230,7 +3230,7 @@ function renderVersionOptions(selectedId) {
   const select = document.querySelector("#version-select");
   const periodKey = versions.find((item) => item.id === selectedId)?.periodKey || currentPeriodKey;
   const periodVersions = versions.filter((item) => !periodKey || item.periodKey === periodKey);
-  select.innerHTML = periodVersions.map((item) => `<option value="${item.id}">${item.label}</option>`).join("");
+  select.replaceChildren(...periodVersions.map((item) => new Option(item.label, item.id)));
   if (selectedId) select.value = selectedId;
   updatePeriodNav(periodKey);
 }
@@ -3254,7 +3254,13 @@ async function saveAsNewVersion() {
       currentVersion?.versionNumber || 0,
     ];
     const nextVersionNumber = Math.max(29, ...versionNumbers) + 1;
-    const label = nextScheduleLabel([...versions, ...cloudVersions], currentPeriodKey);
+    const defaultLabel = nextScheduleLabel([...versions, ...cloudVersions], currentPeriodKey);
+    const enteredLabel = window.prompt("为排班版本命名（最多60字）", defaultLabel);
+    if (enteredLabel === null) return;
+    const label = enteredLabel.trim() || defaultLabel;
+    if (label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) {
+      throw new Error("版本名称需为1至60字，且不能换行");
+    }
     const payload = currentPayload(nextVersionNumber, label);
     payload.status = "云端保存";
     const cloudResult = await ScheduleApi.createVersion(payload);
@@ -3283,7 +3289,7 @@ async function saveAsNewVersion() {
     renderTable();
   } finally {
     if (button) {
-      button.disabled = false;
+      button.disabled = !canEdit;
       button.textContent = originalText;
     }
   }
@@ -3590,7 +3596,7 @@ function renderRecycleList(items) {
   empty.hidden = items.length > 0;
   list.innerHTML = items.map((item) => `
     <li>
-      <span>${item.label}</span>
+      <span>${String(item.label).replace(/[&<>"\x27]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "\x27": "&#39;" })[char])}</span>
       <div class="recycle-actions">
         <button class="secondary-button recycle-purge" type="button" data-purge="${item.id}">删除</button>
         <button class="secondary-button recycle-restore" type="button" data-restore="${item.id}">恢复</button>
