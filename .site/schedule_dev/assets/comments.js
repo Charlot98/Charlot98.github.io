@@ -213,9 +213,8 @@
     }
   });
 
-  window.addEventListener('schedule-access-paired', () => loadComments());
+  window.addEventListener('schedule-table-ready', () => loadComments(), { once: true });
 
   overlay.append(drawer);
   document.body.append(toggle, overlay);
-  loadComments();
 })();

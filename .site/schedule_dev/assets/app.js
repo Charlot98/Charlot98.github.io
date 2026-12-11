@@ -325,7 +325,6 @@ function updateAccessModeUI() {
   const isAdmin = canEdit && account === "admin";
   document.querySelector("#delete-version-button").hidden = !isAdmin;
   document.querySelector("#recycle-bin-button").hidden = !isAdmin;
-  if (isAdmin) prefetchTrashedVersions();
   updateUndoButtons();
   tableMoveSource = null;
   heatmapSwapSource = null;
@@ -1203,8 +1202,9 @@ async function fetchManualPreferences(periodKey, legacy, refresh = false) {
     manualAnnotationSourceErrors.add(periodKey);
     if (manualAnnotationsByPeriod.has(periodKey)) return cloneData(manualAnnotationsByPeriod.get(periodKey));
   }
-  const dates = new Set(Object.keys(legacy || {}).map(key => key.split("::")[1]).filter(Boolean));
-  return legacyManualPreferences(legacy, fixedAnnotationsForDates(dates));
+  const legacyValues = await legacy;
+  const dates = new Set(Object.keys(legacyValues || {}).map(key => key.split("::")[1]).filter(Boolean));
+  return legacyManualPreferences(legacyValues, fixedAnnotationsForDates(dates));
 }
 
 function setManualPreference(key, value) {
@@ -2129,11 +2129,35 @@ function fitWorksheetColumns(sheet, { min = 8, max = 64, padding = 2 } = {}) {
   });
 }
 
+let excelLibraryLoad;
+
+function loadExcelLibrary() {
+  if (window.ExcelJS) return Promise.resolve();
+  if (!excelLibraryLoad) {
+    excelLibraryLoad = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "./assets/exceljs.min.js";
+      const fail = () => {
+        script.remove();
+        reject(new Error("Excel 工具加载失败，请重试"));
+      };
+      script.onload = () => window.ExcelJS ? resolve() : fail();
+      script.onerror = fail;
+      document.head.appendChild(script);
+    }).catch(error => {
+      excelLibraryLoad = null;
+      throw error;
+    });
+  }
+  return excelLibraryLoad;
+}
+
 async function exportExcel() {
   const button = document.querySelector("#export-button");
   button.disabled = true;
   button.textContent = "导出中…";
   try {
+    await loadExcelLibrary();
     const workbook = new window.ExcelJS.Workbook();
     workbook.creator = "科室排班总览";
     const exportColumns = scheduleTableColumns();
@@ -2421,6 +2445,7 @@ async function importExcelFile(file) {
     if (!canEdit && !(await enterEditorMode())) return;
     if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
     await ScheduleApi.ensureAccess();
+    await loadExcelLibrary();
     const workbook = new window.ExcelJS.Workbook();
     await workbook.xlsx.load(await file.arrayBuffer());
     const sheet = workbook.getWorksheet("排班总表") || workbook.worksheets[0];
@@ -3311,27 +3336,6 @@ async function fetchCloudVersions() {
   return (result.versions || []).map((item) => makeCloudMeta(item));
 }
 
-async function prefetchCloudVersionPayloads() {
-  if (!globalThis.ScheduleApi) return;
-  const pending = versions.filter((item) => item.cloud && !item.payload);
-  for (const meta of pending) {
-    try {
-      const result = await ScheduleApi.getVersion(meta.id);
-      meta.payload = cloneData(result.version.payload);
-      meta.versionNumber = result.version.versionNumber;
-      meta.periodKey = result.version.periodKey;
-    } catch {
-      // 预加载失败不影响用户稍后按需打开该版本。
-    }
-  }
-}
-
-function scheduleCloudVersionPrefetch() {
-  const start = () => prefetchCloudVersionPayloads();
-  if ("requestIdleCallback" in window) window.requestIdleCallback(start, { timeout: 1500 });
-  else window.setTimeout(start, 300);
-}
-
 function currentPayload(versionNumber, label) {
   const dates = Object.keys(schedule).sort();
   return {
@@ -3439,42 +3443,37 @@ async function loadVersion(versionId) {
     meta.revision = Number(result.version.revision || 0);
   }
   if (revision !== versionLoadRevision) return;
+  const periodKey = payload.periodKey || meta.periodKey || "";
+  const cachedPreferences = annotationsByPeriod.get(periodKey);
+  let preferenceError = false;
+  const storedPreferences = cachedPreferences
+    ? Promise.resolve(cachedPreferences)
+    : ScheduleApi.getAnnotations(annotationKeyFor(periodKey)).then(result =>
+        result.found ? result.annotations?.preferences || {} : payload.preferences || {}
+      ).catch(() => {
+        preferenceError = true;
+        return payload.preferences || {};
+      });
+  const boundaryResult = loadPeriodBoundary(periodKey);
+  const [effectiveMarks, manualMarks] = await Promise.all([
+    storedPreferences,
+    fetchManualPreferences(periodKey, storedPreferences),
+  ]);
+  if (revision !== versionLoadRevision) return;
   schedule = migrateEastColumns(cloneData(payload.schedule), payload.campuses);
   normalizeNightRosters();
   ultrasoundSupervisionEnabled = Boolean(payload.ultrasoundSupervision?.enabled);
   applyUltrasoundAllocation();
-  preferences = cloneData(payload.preferences || {});
   currentVersion = meta;
-  currentPeriodKey = payload.periodKey || meta.periodKey || "";
-  if (annotationsByPeriod.has(currentPeriodKey)) {
-    preferences = cloneData(annotationsByPeriod.get(currentPeriodKey));
-    annotationStatus = "已载入本周期标注";
-  } else {
-    try {
-      if (globalThis.ScheduleApi) {
-        const annotationResult = await ScheduleApi.getAnnotations(annotationVersionKey());
-        if (revision !== versionLoadRevision) return;
-        if (annotationResult.found) {
-          preferences = cloneData(annotationResult.annotations?.preferences || {});
-          annotationStatus = "";
-        } else {
-          annotationStatus = "";
-        }
-      }
-    } catch {
-      annotationStatus = "云端标注暂时无法读取，当前显示版本内已有标注";
-    }
-    annotationsByPeriod.set(currentPeriodKey, cloneData(preferences));
-  }
-  const loadedManualPreferences = await fetchManualPreferences(currentPeriodKey, preferences);
-  if (revision !== versionLoadRevision) return;
-  manualPreferences = loadedManualPreferences;
-  manualAnnotationsByPeriod.set(currentPeriodKey, cloneData(manualPreferences));
-  const boundary = await loadPeriodBoundary(currentPeriodKey);
-  if (revision !== versionLoadRevision) return;
-  boundaryStaffByDate = boundary.staff;
-  boundaryNeutralByDate = boundary.neutral;
-  boundaryNightByDate = boundary.night;
+  currentPeriodKey = periodKey;
+  preferences = cloneData(effectiveMarks);
+  manualPreferences = manualMarks;
+  annotationsByPeriod.set(periodKey, cloneData(preferences));
+  manualAnnotationsByPeriod.set(periodKey, cloneData(manualPreferences));
+  annotationStatus = preferenceError ? "云端标注暂时无法读取，当前显示版本内已有标注" : "";
+  boundaryStaffByDate = {};
+  boundaryNeutralByDate = {};
+  boundaryNightByDate = {};
   tableMoveSource = null;
   tableStatus = "";
   heatmapSwapSource = null;
@@ -3485,13 +3484,26 @@ async function loadVersion(versionId) {
   rememberPeriodInUrl(currentPeriodKey);
   clearUndoHistory();
   renderTable();
-  renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
   updateAnnotationToolbar();
   rememberCollabBase(Number(meta.revision || 0), syncedAnnotationAt);
   window.clearTimeout(loadingTimer);
   loading.classList.add("is-hidden");
+  let chartsRendered = false;
+  void boundaryResult.then((boundary) => {
+    if (revision !== versionLoadRevision) return;
+    boundaryStaffByDate = boundary.staff;
+    boundaryNeutralByDate = boundary.neutral;
+    boundaryNightByDate = boundary.night;
+    if (chartsRendered) renderHeatmap();
+  });
+  window.requestAnimationFrame(() => window.setTimeout(() => {
+    if (revision !== versionLoadRevision) return;
+    renderHeatmap();
+    renderRoomChart();
+    renderWeekendStatsChart();
+    chartsRendered = true;
+    window.dispatchEvent(new Event("schedule-table-ready"));
+  }, 0));
 }
 
 function clearLegacyLocalScheduleData() {
@@ -3510,7 +3522,6 @@ function startCollabPolling() {
     syncLiveCollab();
   };
   collabTimer = window.setInterval(tick, 2500);
-  tick();
 }
 
 async function syncLiveCollab() {
@@ -3591,7 +3602,6 @@ async function init() {
       || versions.find((item) => item.periodKey === latestPeriod)
       || versions[0];
     await loadVersion(preferred.id);
-    scheduleCloudVersionPrefetch();
     startCollabPolling();
   } catch (error) {
     loading.classList.remove("is-hidden");
