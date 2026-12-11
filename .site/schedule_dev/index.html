@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=62" />
+    <link rel="stylesheet" href="./assets/styles.css?v=63" />
   </head>
   <body>
     <p class="schedule-background-title">影像科室排班（测试用）</p>
@@ -76,7 +76,6 @@
         <header class="panel-header">
           <p id="table-filter-state" aria-live="polite"></p>
           <div class="table-actions">
-            <button class="secondary-button" id="table-extra-columns" type="button" aria-controls="schedule-table" aria-expanded="false">显示拓展</button>
             <div class="campus-switch" role="group" aria-label="总表院区显示">
               <button type="button" data-table-campus="all" aria-pressed="true">全部</button>
               <button type="button" data-table-campus="east" aria-pressed="false">东区</button>
@@ -85,6 +84,8 @@
           </div>
         </header>
         <div class="table-campus-head" aria-label="总表院区表头">
+          <span class="campus-head-band west" data-campus-band="west" hidden></span>
+          <span class="campus-head-band east" data-campus-band="east" hidden></span>
           <button type="button" data-jump-campus="west" aria-label="跳转到西区列">西区</button>
           <button type="button" data-jump-campus="east" aria-label="跳转到东区列">东区</button>
         </div>
@@ -178,6 +179,6 @@
     <script src="./assets/schedule-api.js?v=15"></script>
     <script src="./assets/comments.js?v=3"></script>
     <script src="./assets/rules.js?v=4"></script>
-    <script type="module" src="./assets/app.js?v=162"></script>
+    <script type="module" src="./assets/app.js?v=163"></script>
   </body>
 </html>

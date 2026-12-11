@@ -258,8 +258,10 @@ let heatmapChart = null;
 let roomChart = null;
 let weekendStatsChart = null;
 let showShiftLabels = false;
-let showExtraTableColumns = false;
+let extraTableColumnsExpanded = false;
 let tableCampus = "all";
+const collapsibleTableColumns = new Set(["outpatient", "management", "annual-leave", "expansion"]);
+const extraColumnsToggleId = "__extra-toggle__";
 let heatmapCampus = "all";
 let tableMoveSource = null;
 let tableDragActive = false;
@@ -419,6 +421,16 @@ function applyUltrasoundAllocation() {
   return result.moves.length;
 }
 
+function extraTableColumnsVisible() {
+  if (tableCampus === "west") return true;
+  if (tableCampus !== "all") return false;
+  if (extraTableColumnsExpanded) return true;
+  if (!query) return false;
+  return Object.values(schedule).some((day) => [...collapsibleTableColumns].some((columnId) => (
+    (day?.[columnId] || []).some((name) => personMatchesQuery(name))
+  )));
+}
+
 function renderTable(dateKeys = null) {
   dropHighlightSource = null;
   dropHighlightCells = [];
@@ -440,7 +452,8 @@ function renderTable(dateKeys = null) {
     });
   }
   const conflictKeys = getWhiteShiftConflictKeys();
-  const tableColumns = scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (showExtraTableColumns || id !== "expansion"));
+  const showExtraColumns = extraTableColumnsVisible();
+  const tableColumns = scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (showExtraColumns || !collapsibleTableColumns.has(id)));
   const dropWarningDates = occupiedDropDates(tableMoveSource);
   if (!partial) {
     const weekGaps = dates.slice(0, -1).filter(dateKey => dateLabel(dateKey).date.getDay() === 0).length;
@@ -451,11 +464,16 @@ function renderTable(dateKeys = null) {
     const isDates = campus === "dates";
     const isEast = campus === "east";
     pane.hidden = !isDates && tableCampus !== "all" && tableCampus !== campus;
-    const paneColumns = isDates ? [] : tableColumns.filter(([id]) => eastColumnIds.has(id) === isEast);
+    let paneColumns = isDates ? [] : tableColumns.filter(([id]) => eastColumnIds.has(id) === isEast);
+    if (!isDates && !isEast && tableCampus === "all") paneColumns = [...paneColumns, [extraColumnsToggleId, ""]];
     if (!partial) {
       pane.style.setProperty("--schedule-columns", paneColumns.length || 1);
-      const header = isDates ? '<th class="date-head" scope="col">日期</th>' : paneColumns.map(([, label]) => {
-        return `<th scope="col" class="${isEast ? "east-head" : ""}">${label.replace(/（[东西]区）$/, "")}</th>`;
+      const header = isDates ? '<th class="date-head" scope="col">日期</th>' : paneColumns.map(([id, label]) => {
+        if (id === extraColumnsToggleId) {
+          return `<th scope="col" class="extra-toggle-head"><button type="button" class="extra-columns-toggle" aria-expanded="${showExtraColumns}" title="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}">${showExtraColumns ? "收起" : "展开"}</button></th>`;
+        }
+        const shared = !campusOfColumn(id);
+        return `<th scope="col" class="${isEast ? "east-head" : shared ? "shared-head" : "west-head"}">${label.replace(/（[东西]区）$/, "")}</th>`;
       }).join("");
       pane.querySelector("thead").innerHTML = `<tr>${header}</tr>`;
     }
@@ -466,6 +484,9 @@ function renderTable(dateKeys = null) {
       const weekend = date.getDay() === 0 || date.getDay() === 6;
       const weekEnd = date.getDay() === 0 && index < dates.length - 1;
       const cells = paneColumns.map(([id]) => {
+        if (id === extraColumnsToggleId) {
+          return `<td class="extra-toggle-cell"><button type="button" class="extra-columns-toggle" aria-expanded="${showExtraColumns}" aria-label="${showExtraColumns ? "收起门诊、管理、年假、拓展列" : "展开门诊、管理、年假、拓展列"}">${showExtraColumns ? "‹" : "›"}</button></td>`;
+        }
         const isCoordination = id === coordinationColumnId;
         const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
         const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
@@ -480,7 +501,7 @@ function renderTable(dateKeys = null) {
         const content = entries.map((entry) => entry.length > 1
           ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
           : chip(entry[0])).join("");
-        return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${id === "xray-shooting-east" ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+        return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${!campusOfColumn(id) ? "shared-cell" : ""} ${id === "xray-shooting-east" ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
       }).join("");
       const rowContent = isDates ? `<th scope="row"><strong>${day}</strong><span>${weekday}</span></th>` : cells;
       if (partial) {
@@ -505,7 +526,9 @@ function updateTableCampusHead() {
   document.querySelectorAll("[data-jump-campus]").forEach((button) => {
     const campus = button.dataset.jumpCampus;
     const pane = table.querySelector(`[data-schedule-pane="${campus}"]`);
+    const band = document.querySelector(`[data-campus-band="${campus}"]`);
     button.hidden = pane.hidden;
+    if (band) band.hidden = pane.hidden;
     if (pane.hidden) return;
     const area = pane.getBoundingClientRect();
     const left = Math.max(frozenWidth, area.left - bounds.left);
@@ -513,6 +536,10 @@ function updateTableCampusHead() {
     const center = (left + right) / 2;
     const inset = button.offsetWidth / 2 + 5;
     button.style.left = `${Math.max(frozenWidth + inset, Math.min(scroll.clientWidth - inset, center))}px`;
+    if (band) {
+      band.style.left = `${Math.max(0, area.left - bounds.left)}px`;
+      band.style.width = `${Math.max(0, area.width)}px`;
+    }
   });
 }
 
@@ -3606,10 +3633,10 @@ if (tableScroll && typeof ResizeObserver === "function") new ResizeObserver(upda
 document.querySelectorAll("[data-table-campus]").forEach((button) => {
   button.addEventListener("click", () => {
     tableCampus = button.dataset.tableCampus;
+    extraTableColumnsExpanded = false;
     tableMoveSource = null;
     scheduleTable.dataset.campus = tableCampus;
     tableScroll.scrollLeft = 0;
-    document.querySelector("#table-extra-columns").hidden = tableCampus === "east";
     document.querySelectorAll("[data-table-campus]").forEach((item) => {
       item.setAttribute("aria-pressed", String(item.dataset.tableCampus === tableCampus));
     });
@@ -3623,12 +3650,10 @@ document.querySelectorAll("[data-jump-campus]").forEach((button) => {
     tableScroll.scrollLeft += pane.getBoundingClientRect().left - tableScroll.getBoundingClientRect().left - frozenWidth;
   });
 });
-document.querySelector("#table-extra-columns")?.addEventListener("click", (event) => {
-  showExtraTableColumns = !showExtraTableColumns;
+scheduleTable.addEventListener("click", (event) => {
+  if (!event.target.closest(".extra-columns-toggle, .extra-toggle-cell, .extra-toggle-head")) return;
+  extraTableColumnsExpanded = !extraTableColumnsExpanded;
   tableMoveSource = null;
-  const button = event.currentTarget;
-  button.setAttribute("aria-expanded", String(showExtraTableColumns));
-  button.textContent = showExtraTableColumns ? "隐藏拓展" : "显示拓展";
   renderTable();
 });
 scheduleTable.addEventListener("dragstart", (event) => {
