@@ -75,7 +75,9 @@ let xrayTeachingFirstYear = new Set();
 let fixedAnnotationRules = [];
 let weeklyQuotas = {};
 let quotaExceptionKeys = new Set();
+let loadedRoster = null;
 function applyRoster(roster) {
+  loadedRoster = roster;
   weeklyQuotas = roster.weeklyQuotas || {};
   quotaExceptionKeys = new Set((roster.quotaExceptions || []).map(({ person, weekStart }) => `${person}::${weekStart}`));
   groups = roster.groups || [];
@@ -367,6 +369,7 @@ async function toggleAccessMode() {
     button.disabled = true;
     if (isAuthenticated) {
       globalThis.ScheduleApi?.clearAccess();
+      clearDevSnapshot();
       window.location.reload();
       return;
     } else {
@@ -1089,6 +1092,7 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
       };
       renderVersionOptions(meta.id);
       updatePeriodDisplay(currentPeriodKey);
+      rememberDevSnapshot();
       if (revision === scheduleSaveRevision) {
         const done = `已更新${cloudVersion.label}`;
         annotationStatus = done;
@@ -1173,10 +1177,10 @@ function legacyManualPreferences(values, fixedMarks = {}) {
   }));
 }
 
-async function fetchManualPreferences(periodKey, legacy, refresh = false) {
+async function fetchManualPreferences(periodKey, legacy, refresh = false, primedResponse) {
   if (!refresh && !manualAnnotationSourceErrors.has(periodKey) && manualAnnotationsByPeriod.has(periodKey)) return cloneData(manualAnnotationsByPeriod.get(periodKey));
   try {
-    const result = await ScheduleApi.getAnnotations(manualAnnotationVersionKey(periodKey));
+    const result = await primedResponse || await ScheduleApi.getAnnotations(manualAnnotationVersionKey(periodKey));
     manualAnnotationSourceErrors.delete(periodKey);
     if (result.found) return cloneData(result.annotations?.preferences || {});
   } catch {
@@ -1260,6 +1264,7 @@ function queueAnnotationSave() {
     if (revision === annotationSaveRevision) {
       annotationStatus = `云端已保存 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
       updateAnnotationToolbar();
+      rememberDevSnapshot();
     }
   }).catch((error) => {
     if (revision === annotationSaveRevision) {
@@ -3400,7 +3405,127 @@ async function saveAsNewVersion() {
   }
 }
 
-async function loadVersion(versionId) {
+const lastDevViewKey = "schedule-dev:last-view:v1";
+const lastDevSnapshotKey = "schedule-dev:last-snapshot:v1";
+let paintedFromCache = false;
+
+function clearDevSnapshot() {
+  try {
+    localStorage.removeItem(lastDevSnapshotKey);
+  } catch {
+    // 退出后的缓存清理失败不影响重新登录。
+  }
+}
+
+function rememberDevSnapshot() {
+  const account = ScheduleApi.currentAccount();
+  if (!account || !loadedRoster || !currentVersion?.id || !currentPeriodKey || !Object.keys(schedule).length) return;
+  try {
+    localStorage.setItem(lastDevSnapshotKey, JSON.stringify({
+      account,
+      canEdit,
+      roster: loadedRoster,
+      versions: versions.map(({ id, label, status, versionNumber, periodKey, cloud, createdAt, revision }) => ({
+        id, label, status, versionNumber, periodKey, cloud, createdAt, revision,
+      })),
+      id: currentVersion.id,
+      periodKey: currentPeriodKey,
+      revision: Number(currentVersion.revision || syncedRevision || 0),
+      payload: {
+        ...(currentVersion.payload || {}),
+        periodKey: currentPeriodKey,
+        schedule: cloneData(schedule),
+        preferences: cloneData(preferences),
+        ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
+      },
+      preferences: cloneData(preferences),
+      manualPreferences: cloneData(manualPreferences),
+    }));
+  } catch {
+    // 本地快照写不进去时，刷新仍按云端重新载入。
+  }
+}
+
+function restoreDevSnapshot(requestedPeriod) {
+  let snapshot;
+  try {
+    snapshot = JSON.parse(localStorage.getItem(lastDevSnapshotKey));
+  } catch {
+    return false;
+  }
+  const account = ScheduleApi.currentAccount();
+  if (!account || snapshot?.account !== account || !snapshot.roster || !snapshot.payload?.schedule
+      || !Array.isArray(snapshot.versions) || !snapshot.id || !snapshot.periodKey) return false;
+  if (requestedPeriod && !versionMatchesRequest(snapshot, requestedPeriod)) return false;
+  try {
+    applyRoster(snapshot.roster);
+    versions = snapshot.versions.map((item) => makeCloudMeta(item, item.id === snapshot.id ? snapshot.payload : null));
+    const meta = versions.find((item) => item.id === snapshot.id);
+    if (!meta) return false;
+    isAuthenticated = true;
+    canEdit = snapshot.canEdit === true;
+    schedule = migrateEastColumns(cloneData(snapshot.payload.schedule), snapshot.payload.campuses);
+    normalizeNightRosters();
+    ultrasoundSupervisionEnabled = Boolean(snapshot.payload.ultrasoundSupervision?.enabled);
+    applyUltrasoundAllocation();
+    currentVersion = meta;
+    currentPeriodKey = snapshot.periodKey;
+    preferences = cloneData(snapshot.preferences || {});
+    manualPreferences = cloneData(snapshot.manualPreferences || {});
+    annotationsByPeriod.set(currentPeriodKey, cloneData(preferences));
+    manualAnnotationsByPeriod.set(currentPeriodKey, cloneData(manualPreferences));
+    syncedRevision = Number(snapshot.revision || 0);
+    updateAccessModeUI();
+    updatePeriodDisplay(currentPeriodKey);
+    document.querySelector("#day-count").textContent = Object.keys(schedule).length;
+    document.querySelector("#people-count").textContent = people.length;
+    document.querySelector("#role-count").textContent = scheduleTableColumns().length;
+    renderVersionOptions(meta.id);
+    renderTable();
+    renderHeatmap();
+    document.querySelector("#loading-screen").classList.add("is-hidden");
+    paintedFromCache = true;
+    document.body.classList.add("is-hydrating");
+    return true;
+  } catch {
+    paintedFromCache = false;
+    document.body.classList.remove("is-hydrating");
+    return false;
+  }
+}
+
+function preloadLastDevView(requestedPeriod) {
+  let hint;
+  try {
+    hint = JSON.parse(sessionStorage.getItem(lastDevViewKey));
+  } catch {
+    return null;
+  }
+  const account = ScheduleApi.currentAccount();
+  if (!account || hint?.account !== account
+      || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(hint.id)
+      || !/^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/.test(hint.periodKey)
+      || (requestedPeriod && !versionMatchesRequest(hint, requestedPeriod))) return null;
+  return {
+    id: hint.id,
+    periodKey: hint.periodKey,
+    version: ScheduleApi.getVersion(hint.id).catch(() => null),
+    marks: ScheduleApi.getAnnotations(annotationKeyFor(hint.periodKey)).catch(() => null),
+    manual: ScheduleApi.getAnnotations(manualAnnotationVersionKey(hint.periodKey)).catch(() => null),
+  };
+}
+
+function rememberLastDevView(id, periodKey) {
+  const account = ScheduleApi.currentAccount();
+  if (!account) return;
+  try {
+    sessionStorage.setItem(lastDevViewKey, JSON.stringify({ account, id, periodKey }));
+  } catch {
+    // 刷新预加载不影响正常读取排班。
+  }
+}
+
+async function loadVersion(versionId, preloaded = null) {
   const revision = ++versionLoadRevision;
   const meta = versions.find((item) => item.id === versionId);
   if (!meta) throw new Error("未找到排班版本");
@@ -3415,7 +3540,7 @@ async function loadVersion(versionId) {
   } else {
     if (!meta.cloud) throw new Error("仅支持加载云端排班版本");
     if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-    const result = await ScheduleApi.getVersion(meta.id);
+    const result = await preloaded?.version || await ScheduleApi.getVersion(meta.id);
     if (revision !== versionLoadRevision) return;
     payload = cloneData(result.version.payload);
     meta.payload = payload;
@@ -3425,11 +3550,12 @@ async function loadVersion(versionId) {
   }
   if (revision !== versionLoadRevision) return;
   const periodKey = payload.periodKey || meta.periodKey || "";
+  const periodPreload = preloaded?.periodKey === periodKey ? preloaded : null;
   const cachedPreferences = annotationsByPeriod.get(periodKey);
   let preferenceError = false;
   const storedPreferences = cachedPreferences
     ? Promise.resolve(cachedPreferences)
-    : ScheduleApi.getAnnotations(annotationKeyFor(periodKey)).then(result =>
+    : (async () => await periodPreload?.marks || await ScheduleApi.getAnnotations(annotationKeyFor(periodKey)))().then(result =>
         result.found ? result.annotations?.preferences || {} : payload.preferences || {}
       ).catch(() => {
         preferenceError = true;
@@ -3438,7 +3564,7 @@ async function loadVersion(versionId) {
   const boundaryResult = loadPeriodBoundary(periodKey);
   const [effectiveMarks, manualMarks] = await Promise.all([
     storedPreferences,
-    fetchManualPreferences(periodKey, storedPreferences),
+    fetchManualPreferences(periodKey, storedPreferences, false, periodPreload?.manual),
   ]);
   if (revision !== versionLoadRevision) return;
   schedule = migrateEastColumns(cloneData(payload.schedule), payload.campuses);
@@ -3463,12 +3589,14 @@ async function loadVersion(versionId) {
   document.querySelector("#day-count").textContent = Object.keys(schedule).length;
   renderVersionOptions(meta.id);
   rememberPeriodInUrl(currentPeriodKey);
+  rememberLastDevView(meta.id, periodKey);
   clearUndoHistory();
   renderTable();
   updateAnnotationToolbar();
   rememberCollabBase(Number(meta.revision || 0), syncedAnnotationAt);
   window.clearTimeout(loadingTimer);
   loading.classList.add("is-hidden");
+  rememberDevSnapshot();
   let chartsRendered = false;
   void boundaryResult.then((boundary) => {
     if (revision !== versionLoadRevision) return;
@@ -3563,9 +3691,11 @@ async function init() {
   try {
     clearLegacyLocalScheduleData();
     loading.textContent = "正在从云端载入排班…";
-    loading.classList.remove("is-hidden");
     if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+    const requestedPeriod = requestedPeriodToken();
+    if (!restoreDevSnapshot(requestedPeriod)) loading.classList.remove("is-hidden");
     await signInToSchedule();
+    const preloaded = preloadLastDevView(requestedPeriod);
     loading.textContent = "正在从云端载入排班…";
     const [rosterResult, cloudVersions] = await Promise.all([
       ScheduleApi.getRoster(),
@@ -3577,15 +3707,23 @@ async function init() {
     renderVersionOptions();
     document.querySelector("#people-count").textContent = people.length;
     document.querySelector("#role-count").textContent = scheduleTableColumns().length;
-    const requestedPeriod = requestedPeriodToken();
     const latestPeriod = knownPeriodKeys().at(-1);
     const preferred = versions.find((item) => versionMatchesRequest(item, requestedPeriod))
       || versions.find((item) => item.periodKey === latestPeriod)
       || versions[0];
-    await loadVersion(preferred.id);
+    await loadVersion(preferred.id, preloaded?.id === preferred.id ? preloaded : null);
+    document.body.classList.remove("is-hydrating");
     startCollabPolling();
   } catch (error) {
-    loading.classList.remove("is-hidden");
+    document.body.classList.remove("is-hydrating");
+    if (!paintedFromCache || error.message === "已取消设备配对" || error.message === "登录未能建立，请重试") {
+      if (error.message === "已取消设备配对" || error.message === "登录未能建立，请重试") clearDevSnapshot();
+      loading.classList.remove("is-hidden");
+    } else {
+      annotationStatus = `云端暂时无法更新，当前显示上次载入的排班`;
+      updateAnnotationToolbar();
+      return;
+    }
     const gate = document.createElement("div");
     gate.className = "login-gate";
     gate.textContent = error.message === "已取消设备配对"
@@ -3961,4 +4099,5 @@ window.addEventListener("keydown", (event) => {
   if (undo) undoScheduleEdit();
   else redoScheduleEdit();
 });
+window.addEventListener("pagehide", () => rememberDevSnapshot());
 init();
