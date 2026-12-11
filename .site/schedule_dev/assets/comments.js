@@ -22,8 +22,13 @@
   toggle.appendChild(badge);
 
   const drawer = document.createElement('aside');
+  const overlay = document.createElement('div');
+  overlay.className = 'recycle-overlay comment-overlay';
+  overlay.hidden = true;
   drawer.className = 'comment-drawer';
   drawer.setAttribute('aria-label', '留言板');
+  drawer.setAttribute('role', 'dialog');
+  drawer.setAttribute('aria-modal', 'true');
   drawer.hidden = true;
   drawer.innerHTML = `
     <header class="comment-drawer-header">
@@ -70,7 +75,7 @@
 
   async function moderateComment(comment, nextStatus, buttons) {
     if (api.currentAccount() !== 'admin') return;
-    if (!nextStatus && !window.confirm('确定删除这条留言？')) return;
+    if (!nextStatus && !await window.ScheduleDialog.ask({ title: '确定删除这条留言？', accept: '删除', danger: true })) return;
     buttons.forEach(button => { button.disabled = true; });
     try {
       const result = nextStatus
@@ -151,10 +156,12 @@
   }
 
   function setOpen(open) {
+    overlay.hidden = !open;
     drawer.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     toggle.classList.toggle('is-open', open);
     if (open) textarea.focus();
+    else toggle.focus();
   }
 
   toggle.addEventListener('click', async () => {
@@ -173,8 +180,11 @@
   });
 
   drawer.querySelector('.comment-close').addEventListener('click', () => setOpen(false));
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay) setOpen(false);
+  });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !drawer.hidden && !document.body.classList.contains('schedule-auth-open')) {
+    if (event.key === 'Escape' && !drawer.hidden && !document.querySelector('.schedule-modal[open]') && !document.body.classList.contains('schedule-auth-open')) {
       setOpen(false);
     }
   });
@@ -205,6 +215,7 @@
 
   window.addEventListener('schedule-access-paired', () => loadComments());
 
-  document.body.append(toggle, drawer);
+  overlay.append(drawer);
+  document.body.append(toggle, overlay);
   loadComments();
 })();

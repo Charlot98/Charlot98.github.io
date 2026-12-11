@@ -259,6 +259,7 @@ let roomChart = null;
 let weekendStatsChart = null;
 let showShiftLabels = false;
 let showExtraTableColumns = false;
+let tableCampus = "all";
 let heatmapCampus = "all";
 let tableMoveSource = null;
 let tableDragActive = false;
@@ -267,10 +268,10 @@ let dropHighlightCells = [];
 let activeDropCell = null;
 let reorderHighlightChip = null;
 let tableChartRefreshPending = false;
-let tableStatus = "拖动姓名换班";
+let tableStatus = "";
 let heatmapSwapSource = null;
 let heatmapSwapMode = "white";
-let heatmapSwapStatus = "点格换班";
+let heatmapSwapStatus = "";
 let annotationMode = "";
 let annotationStatus = "";
 let annotationSaveQueue = Promise.resolve();
@@ -326,8 +327,8 @@ function updateAccessModeUI() {
   updateUndoButtons();
   tableMoveSource = null;
   heatmapSwapSource = null;
-  tableStatus = canEdit ? "拖动姓名换班" : "游客账号 · 只读查看";
-  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
+  tableStatus = "";
+  heatmapSwapStatus = "";
   if (Object.keys(schedule).length) {
     renderTable();
     renderHeatmap();
@@ -424,10 +425,14 @@ function renderTable(dateKeys = null) {
   activeDropCell = null;
   reorderHighlightChip = null;
   const table = document.querySelector("#schedule-table");
-  const body = table.querySelector("tbody");
   const dates = Object.keys(schedule).sort();
-  const existingRows = dateKeys ? new Map([...body.querySelectorAll('tr[data-date]')].map(row => [row.dataset.date, row])) : null;
-  const partial = existingRows?.size === dates.length && dates.every(dateKey => existingRows.has(dateKey));
+  const panes = [...table.querySelectorAll("[data-schedule-pane]")].map((pane) => {
+    const body = pane.querySelector("tbody");
+    const rows = dateKeys ? new Map([...body.querySelectorAll("tr[data-date]")].map(row => [row.dataset.date, row])) : null;
+    return { pane, body, rows };
+  });
+  const partial = Boolean(dateKeys) && panes.every(({ rows }) =>
+    rows.size === dates.length && dates.every(dateKey => rows.has(dateKey)));
   const changedDates = new Set(dateKeys || []);
   if (partial) {
     table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drag-source, .is-reorder-before, .is-reorder-after').forEach(node => {
@@ -435,45 +440,80 @@ function renderTable(dateKeys = null) {
     });
   }
   const conflictKeys = getWhiteShiftConflictKeys();
-  const tableColumns = scheduleTableColumns().filter(([id]) => showExtraTableColumns || (id !== "night" && id !== "expansion"));
+  const tableColumns = scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (showExtraTableColumns || id !== "expansion"));
   const dropWarningDates = occupiedDropDates(tableMoveSource);
-  if (!partial) table.querySelector("thead").innerHTML = `<tr><th class="date-head">日期</th>${tableColumns.map(([id, label]) => `<th class="${id === "night" || id === "outpatient-night" ? "night-head" : ""} ${eastColumnIds.has(id) ? "east-head" : ""} ${id === "xray-shooting-east" ? "east-start" : ""}">${label}</th>`).join("")}</tr>`;
-  const rowsHTML = dates.map((dateKey, index) => {
-    if (partial && !changedDates.has(dateKey)) return '';
-    const { date, day, weekday } = dateLabel(dateKey);
-    const weekend = date.getDay() === 0 || date.getDay() === 6;
-    const weekEnd = date.getDay() === 0 && index < dates.length - 1;
-    const dayPairs = ultrasoundSupervisionEnabled ? supervisionPairs(schedule[dateKey]) : [];
-    const cells = tableColumns.map(([id]) => {
-      const isCoordination = id === coordinationColumnId;
-      const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
-      const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
-      const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
-      const pairs = dayPairs.filter((pair) => pair.room === id);
-      const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
-      const names = id === "night" ? sortNightRoster(rawNames) : rawNames;
-      const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
-      const nightLike = id === "night" || id === "outpatient-night";
-      const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
-      const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${personMatchesQuery(name) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
-      const entries = ultrasoundSupervisionEnabled && id.startsWith("us-room-") ? roomRosterEntries(schedule[dateKey], id, names) : names.map((name) => [name]);
-      const content = entries.map((entry) => entry.length > 1
-        ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
-        : chip(entry[0])).join("");
-      return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${id === "xray-shooting-east" ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
-    }).join("");
-    const rowContent = `<th><strong>${day}</strong><span>${weekday}</span></th>${cells}`;
-    if (partial) {
-      existingRows.get(dateKey).innerHTML = rowContent;
-      return '';
+  if (!partial) {
+    const weekGaps = dates.slice(0, -1).filter(dateKey => dateLabel(dateKey).date.getDay() === 0).length;
+    table.style.setProperty("--schedule-rows", dates.length + weekGaps + 1);
+  }
+  for (const { pane, body, rows } of panes) {
+    const campus = pane.dataset.schedulePane;
+    const isDates = campus === "dates";
+    const isEast = campus === "east";
+    pane.hidden = !isDates && tableCampus !== "all" && tableCampus !== campus;
+    const paneColumns = isDates ? [] : tableColumns.filter(([id]) => eastColumnIds.has(id) === isEast);
+    if (!partial) {
+      pane.style.setProperty("--schedule-columns", paneColumns.length || 1);
+      const header = isDates ? '<th class="date-head" scope="col">日期</th>' : paneColumns.map(([, label]) => {
+        return `<th scope="col" class="${isEast ? "east-head" : ""}">${label.replace(/（[东西]区）$/, "")}</th>`;
+      }).join("");
+      pane.querySelector("thead").innerHTML = `<tr>${header}</tr>`;
     }
-    const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""}">${rowContent}</tr>`;
-    return weekEnd
-      ? `${row}<tr class="week-gap"><td colspan="${tableColumns.length + 1}"></td></tr>`
-      : row;
-  }).join("");
-  if (!partial) body.innerHTML = rowsHTML;
+    const renderedRows = [];
+    for (const [index, dateKey] of dates.entries()) {
+      if (partial && !changedDates.has(dateKey)) continue;
+      const { date, day, weekday } = dateLabel(dateKey);
+      const weekend = date.getDay() === 0 || date.getDay() === 6;
+      const weekEnd = date.getDay() === 0 && index < dates.length - 1;
+      const cells = paneColumns.map(([id]) => {
+        const isCoordination = id === coordinationColumnId;
+        const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
+        const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
+        const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
+        const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
+        const names = id === "night" ? sortNightRoster(rawNames) : rawNames;
+        const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
+        const nightLike = id === "night" || id === "outpatient-night";
+        const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
+        const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${personMatchesQuery(name) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
+        const entries = ultrasoundSupervisionEnabled && id.startsWith("us-room-") ? roomRosterEntries(schedule[dateKey], id, names) : names.map((name) => [name]);
+        const content = entries.map((entry) => entry.length > 1
+          ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
+          : chip(entry[0])).join("");
+        return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${id === "xray-shooting-east" ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+      }).join("");
+      const rowContent = isDates ? `<th scope="row"><strong>${day}</strong><span>${weekday}</span></th>` : cells;
+      if (partial) {
+        rows.get(dateKey).innerHTML = rowContent;
+        continue;
+      }
+      const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""}">${rowContent}</tr>`;
+      renderedRows.push(row);
+      if (weekEnd) renderedRows.push(`<tr class="week-gap" aria-hidden="true"><td colspan="${paneColumns.length || 1}"></td></tr>`);
+    }
+    if (!partial) body.innerHTML = renderedRows.join("");
+  }
+  updateTableCampusHead();
   updateTableStatus(conflictKeys);
+}
+
+function updateTableCampusHead() {
+  const scroll = document.querySelector("#table-view .table-scroll");
+  const table = document.querySelector("#schedule-table");
+  const bounds = scroll.getBoundingClientRect();
+  const frozenWidth = table.querySelector('[data-schedule-pane="dates"]').offsetWidth;
+  document.querySelectorAll("[data-jump-campus]").forEach((button) => {
+    const campus = button.dataset.jumpCampus;
+    const pane = table.querySelector(`[data-schedule-pane="${campus}"]`);
+    button.hidden = pane.hidden;
+    if (pane.hidden) return;
+    const area = pane.getBoundingClientRect();
+    const left = Math.max(frozenWidth, area.left - bounds.left);
+    const right = Math.min(scroll.clientWidth, area.right - bounds.left);
+    const center = (left + right) / 2;
+    const inset = button.offsetWidth / 2 + 5;
+    button.style.left = `${Math.max(frozenWidth + inset, Math.min(scroll.clientWidth - inset, center))}px`;
+  });
 }
 
 function updateTableStatus(conflictKeys = getWhiteShiftConflictKeys()) {
@@ -1461,9 +1501,7 @@ function setHeatmapSwapMode(mode) {
   heatmapSwapSource = null;
   annotationMode = "";
   annotationStatus = "";
-  heatmapSwapStatus = mode === "night"
-    ? "换夜班：门诊与科室夜班可互换，接班日须有对应白班"
-    : "换白班：门诊与科室白班可互换，夜班保留原位置";
+  heatmapSwapStatus = "";
   updateAnnotationToolbar();
   renderHeatmap();
 }
@@ -1763,7 +1801,7 @@ function setHeatmapCampus(campus) {
   if (!["all", "west", "east"].includes(campus) || campus === heatmapCampus) return;
   heatmapCampus = campus;
   heatmapSwapSource = null;
-  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
+  heatmapSwapStatus = "";
   document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.heatmapCampus === campus));
   });
@@ -3310,7 +3348,7 @@ async function saveAsNewVersion() {
     ];
     const nextVersionNumber = Math.max(29, ...versionNumbers) + 1;
     const defaultLabel = nextScheduleLabel([...versions, ...cloudVersions], currentPeriodKey);
-    const enteredLabel = window.prompt("为排班版本命名（最多60字）", defaultLabel);
+    const enteredLabel = await window.ScheduleDialog.ask({ title: "版本名称", value: defaultLabel, accept: "保存" });
     if (enteredLabel === null) return;
     const label = enteredLabel.trim() || defaultLabel;
     if (label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) {
@@ -3411,9 +3449,9 @@ async function loadVersion(versionId) {
   boundaryNeutralByDate = boundary.neutral;
   boundaryNightByDate = boundary.night;
   tableMoveSource = null;
-  tableStatus = canEdit ? "拖动姓名换班" : "游客账号 · 只读查看";
+  tableStatus = "";
   heatmapSwapSource = null;
-  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
+  heatmapSwapStatus = "";
   updatePeriodDisplay(payload.periodKey || currentPeriodKey);
   document.querySelector("#day-count").textContent = Object.keys(schedule).length;
   renderVersionOptions(meta.id);
@@ -3562,12 +3600,35 @@ document.querySelector("#person-search").addEventListener("input", (event) => {
   if (query) requestAnimationFrame(scrollToSearchMatch);
 });
 const scheduleTable = document.querySelector("#schedule-table");
+const tableScroll = document.querySelector("#table-view .table-scroll");
+tableScroll?.addEventListener("scroll", updateTableCampusHead, { passive: true });
+if (tableScroll && typeof ResizeObserver === "function") new ResizeObserver(updateTableCampusHead).observe(tableScroll);
+document.querySelectorAll("[data-table-campus]").forEach((button) => {
+  button.addEventListener("click", () => {
+    tableCampus = button.dataset.tableCampus;
+    tableMoveSource = null;
+    scheduleTable.dataset.campus = tableCampus;
+    tableScroll.scrollLeft = 0;
+    document.querySelector("#table-extra-columns").hidden = tableCampus === "east";
+    document.querySelectorAll("[data-table-campus]").forEach((item) => {
+      item.setAttribute("aria-pressed", String(item.dataset.tableCampus === tableCampus));
+    });
+    renderTable();
+  });
+});
+document.querySelectorAll("[data-jump-campus]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const pane = scheduleTable.querySelector(`[data-schedule-pane="${button.dataset.jumpCampus}"]`);
+    const frozenWidth = scheduleTable.querySelector('[data-schedule-pane="dates"]').offsetWidth;
+    tableScroll.scrollLeft += pane.getBoundingClientRect().left - tableScroll.getBoundingClientRect().left - frozenWidth;
+  });
+});
 document.querySelector("#table-extra-columns")?.addEventListener("click", (event) => {
   showExtraTableColumns = !showExtraTableColumns;
   tableMoveSource = null;
   const button = event.currentTarget;
   button.setAttribute("aria-expanded", String(showExtraTableColumns));
-  button.textContent = showExtraTableColumns ? "隐藏夜班和拓展" : "显示夜班和拓展";
+  button.textContent = showExtraTableColumns ? "隐藏拓展" : "显示拓展";
   renderTable();
 });
 scheduleTable.addEventListener("dragstart", (event) => {
@@ -3639,9 +3700,7 @@ scheduleTable.addEventListener("click", (event) => {
       && tableMoveSource.columnId === nextSource.columnId
       ? null
       : nextSource;
-    tableStatus = tableMoveSource
-      ? `已选择${tableMoveSource.person}，蓝框处可移动；橙框也可移动，但当天已有其他班次；在本格内拖到其他姓名可调整顺序`
-      : "拖动姓名换班";
+    tableStatus = "";
     updateDropHighlights();
     updateTableStatus();
     return;

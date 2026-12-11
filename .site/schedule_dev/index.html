@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=60" />
+    <link rel="stylesheet" href="./assets/styles.css?v=61" />
   </head>
   <body>
     <main class="app-shell">
@@ -73,21 +73,33 @@
 
       <section class="panel" id="table-view" aria-label="排班总表">
         <header class="panel-header">
-          <p id="table-filter-state">拖动姓名换班</p>
-          <button class="secondary-button" id="table-extra-columns" type="button" aria-controls="schedule-table" aria-expanded="false">显示夜班和拓展</button>
+          <p id="table-filter-state" aria-live="polite"></p>
+          <div class="table-actions">
+            <button class="secondary-button" id="table-extra-columns" type="button" aria-controls="schedule-table" aria-expanded="false">显示拓展</button>
+            <div class="campus-switch" role="group" aria-label="总表院区显示">
+              <button type="button" data-table-campus="all" aria-pressed="true">全部</button>
+              <button type="button" data-table-campus="east" aria-pressed="false">东区</button>
+              <button type="button" data-table-campus="west" aria-pressed="false">西区</button>
+            </div>
+          </div>
         </header>
+        <div class="table-campus-head" aria-label="总表院区表头">
+          <button type="button" data-jump-campus="west" aria-label="跳转到西区列">西区</button>
+          <button type="button" data-jump-campus="east" aria-label="跳转到东区列">东区</button>
+        </div>
         <div class="table-scroll">
-          <table id="schedule-table">
-            <thead></thead>
-            <tbody></tbody>
-          </table>
+          <div id="schedule-table" class="campus-tables">
+            <table data-schedule-pane="dates" aria-label="排班日期"><thead></thead><tbody></tbody></table>
+            <table data-schedule-pane="west" aria-label="西区及公共岗位"><thead></thead><tbody></tbody></table>
+            <table data-schedule-pane="east" aria-label="东区岗位"><thead></thead><tbody></tbody></table>
+          </div>
         </div>
       </section>
 
       <section class="panel" id="heatmap-view" aria-label="人员排班热力图">
         <header class="panel-header heatmap-header">
           <div class="heatmap-meta">
-            <p id="heatmap-swap-status">点格换班</p>
+            <p id="heatmap-swap-status" aria-live="polite"></p>
           </div>
           <div class="heatmap-actions">
             <div class="campus-switch" role="group" aria-label="热力图院区显示">
@@ -104,7 +116,6 @@
         </header>
         <div class="annotation-toolbar" aria-label="热力图标注工具">
           <div class="annotation-heading">
-            <strong>标注排班</strong>
             <span id="annotation-status" aria-live="polite"></span>
           </div>
           <div class="annotation-buttons" id="annotation-buttons">
@@ -162,9 +173,10 @@
     <script src="./assets/heatmap.js"></script>
     <script src="./assets/exceljs.min.js"></script>
     <script src="./assets/supabase-config.js"></script>
+    <script src="./assets/dialogs.js?v=1"></script>
     <script src="./assets/schedule-api.js?v=15"></script>
-    <script src="./assets/comments.js?v=2"></script>
-    <script src="./assets/rules.js?v=3"></script>
-    <script type="module" src="./assets/app.js?v=161"></script>
+    <script src="./assets/comments.js?v=3"></script>
+    <script src="./assets/rules.js?v=4"></script>
+    <script type="module" src="./assets/app.js?v=162"></script>
   </body>
 </html>
