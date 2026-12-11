@@ -253,7 +253,7 @@
     status.textContent = '读取中…';
     try {
       const payload = await api.getRules();
-      docs = Array.isArray(payload.docs) ? payload.docs : [];
+      docs = (Array.isArray(payload.docs) ? payload.docs : []).filter((doc) => String(doc.slug || '').endsWith('-2027') || doc.slug === 'heatmap-annotations');
       canEditRules = payload.canEdit === true;
       if (!docs.some((doc) => doc.slug === activeSlug)) activeSlug = docs[0]?.slug || '';
       status.textContent = '';
