@@ -6,7 +6,7 @@ const columns = [
   ["ct-scan-teaching", "客服/带教"],
   ["ct-scan", "CT/MRI扫查"], ["ct-scan-east", "CT/MRI扫查（东区）"],
   ["us-room-1", "超声1号屋"], ["us-room-1-east", "超声1号屋（东区）"],
-  ["us-room-2", "超声2号屋"], ["us-room-3", "超声3号屋"],
+  ["us-room-2", "超声2号屋"], ["us-room-2-east", "超声2号屋（东区）"], ["us-room-3", "超声3号屋"],
   ["us-room-4", "超声4号屋"], ["us-echo-east", "心超屋（东区）"],
   ["us-report", "超声报告"],
   ["us-coordination-teaching", "超声统筹带教"], ["us-coordination-east", "超声统筹（东区）"],
@@ -15,7 +15,7 @@ const columns = [
   ["rest", "普休"], ["no-night", "不夜"],
 ];
 const eastColumnIds = new Set([
-  "xray-shooting-east", "ct-scan-east", "us-room-1-east", "us-echo-east", "us-coordination-east",
+  "xray-shooting-east", "ct-scan-east", "us-room-1-east", "us-room-2-east", "us-echo-east", "us-coordination-east",
 ]);
 // 表格与Excel共用岗位配色；同类东区列使用更深的色阶。
 const tableColumnPalette = {
@@ -72,7 +72,12 @@ let nightOrderRankByPerson = new Map();
 /** 助理热力图标签对应总表列，依据助理待排班人员名单。 */
 let assistantManualColumns = {};
 let xrayTeachingFirstYear = new Set();
+let fixedAnnotationRules = [];
+let weeklyQuotas = {};
+let quotaExceptionKeys = new Set();
 function applyRoster(roster) {
+  weeklyQuotas = roster.weeklyQuotas || {};
+  quotaExceptionKeys = new Set((roster.quotaExceptions || []).map(({ person, weekStart }) => `${person}::${weekStart}`));
   groups = roster.groups || [];
   const namesOf = (...groupNames) => groups.filter(([group]) => groupNames.includes(group)).flatMap(([, names]) => names);
   people = groups.flatMap(([, names]) => names);
@@ -86,13 +91,84 @@ function applyRoster(roster) {
   )));
   assistantManualColumns = roster.assistantManualColumns || {};
   xrayTeachingFirstYear = new Set(roster.xrayTeachingFirstYear || []);
+  fixedAnnotationRules = Array.isArray(roster.formalFixedAnnotations) ? roster.formalFixedAnnotations : [];
   configureUltrasound(roster.ultrasound || {});
+  personSearchIndex = new Map(people.map((name) => [name, buildPersonSearchKeys(name)]));
+}
+
+function buildPersonSearchKeys(name) {
+  const syllables = Array.from(name).map((char) => PERSON_PINYIN[char] || "");
+  return {
+    initials: syllables.map((syllable) => syllable.charAt(0)).join(""),
+    pinyin: syllables.join(""),
+  };
+}
+
+function personMatchesQuery(name, raw = query) {
+  const text = String(raw || "").trim();
+  if (!text || !name) return false;
+  if (name.includes(text)) return true;
+  const ascii = text.toLowerCase();
+  if (!/^[a-z]+$/.test(ascii)) return false;
+  const keys = personSearchIndex.get(name) || buildPersonSearchKeys(name);
+  return keys.initials.includes(ascii) || keys.pinyin.includes(ascii);
+}
+
+function matchedPeopleForQuery() {
+  if (!String(query || "").trim()) return new Set();
+  return new Set(people.filter((name) => personMatchesQuery(name)));
+}
+
+function scrollToSearchMatch() {
+  const chip = document.querySelector("#schedule-table .person-chip.match");
+  if (!chip) return;
+  chip.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+const fixedAnnotationDisplay = {
+  rest: { marker: "休", category: "rest", label: "普休" },
+  management: { marker: "管", category: "other", label: "管理" },
+  outpatient: { marker: "门", category: "other", label: "门诊白班" },
+  "outpatient+night": { marker: "门夜", category: "outpatient-double", label: "门诊白班＋门诊夜班" },
+  day: { marker: "班", category: "day", label: "固定出勤" },
+};
+
+function fixedAnnotationsForDates(dateKeys) {
+  const marks = {};
+  for (const rule of fixedAnnotationRules) {
+    if (!rule || !groupByPerson.has(rule.person) || !Object.hasOwn(fixedAnnotationDisplay, rule.mark)) continue;
+    if (!Number.isInteger(rule.weekday) || rule.weekday < 0 || rule.weekday > 6) continue;
+    const anchor = rule.alternateFrom ? Date.parse(`${rule.alternateFrom}T00:00:00Z`) : null;
+    if (anchor !== null && !Number.isFinite(anchor)) continue;
+    for (const dateKey of dateKeys) {
+      const date = new Date(`${dateKey}T00:00:00Z`);
+      if (date.getUTCDay() !== rule.weekday) continue;
+      if (anchor !== null && (date.getTime() - anchor) % (14 * 86400000) !== 0) continue;
+      marks[`${rule.person}::${dateKey}`] = rule.mark;
+    }
+  }
+  return marks;
+}
+
+function pendingFixedAnnotation(ruleMark, storedPreference, manualPreference, shifts) {
+  if (!ruleMark || !storedPreference || (manualPreference && manualPreference !== ruleMark)) return null;
+  if (!shifts.length) {
+    return storedPreference === ruleMark ? fixedAnnotationDisplay[ruleMark] : null;
+  }
+  if (ruleMark !== "outpatient+night" || shifts.length !== 1) return null;
+  if (storedPreference !== ruleMark && manualPreference !== ruleMark) return null;
+  if (shifts[0] === "outpatient") return { label: "门诊夜班（待排）" };
+  if (shifts[0] === "outpatient-night") return { label: "门诊白班（待排）" };
+  return null;
 }
 const assistantDailyCaps = {
+  "xray-teaching": 2,
   "xray-shooting": 2,
-  "xray-shooting-east": 2,
+  "ct-scan-teaching": 1,
   "ct-scan": 2,
   "ct-scan-east": 1,
+  "xray-shooting-east": 2,
+  "us-coordination-east": 1,
 };
 
 function coordinationCapacity(dateKey) {
@@ -136,60 +212,13 @@ const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
 const workloadChartSeries = [
   ["xray", "X线", "rgba(242, 194, 0, 0.92)", (columnId) => columnId.startsWith("xray-")],
   ["ct", "CT/MRI", "rgba(15, 66, 148, 0.82)", (columnId) => columnId.startsWith("ct-")],
-  ["us-room-1", "超声1号屋", "rgba(34, 160, 120, 0.75)", (columnId) => columnId === "us-room-1" || columnId === "us-room-1-east"],
-  ["us-room-2", "超声2号屋", "rgba(215, 175, 0, 0.78)", (columnId) => columnId === "us-room-2"],
-  ["us-room-3", "超声3号屋", "rgba(0, 144, 242, 0.78)", (columnId) => columnId === "us-room-3"],
-  ["us-room-4", "超声4号屋/心超", "rgba(221, 40, 122, 0.7)", (columnId) => columnId === "us-room-4" || columnId === "us-echo-east"],
+  ["us-room-1", "超声一号屋", "rgba(34, 160, 120, 0.75)", (columnId) => columnId === "us-room-1" || columnId === "us-room-1-east"],
+  ["us-room-2", "超声二号屋", "rgba(215, 175, 0, 0.78)", (columnId) => columnId === "us-room-2"],
+  ["us-room-2-east", "超声2号屋（东区）", "rgba(179, 125, 33, 0.88)", (columnId) => columnId === "us-room-2-east"],
+  ["us-room-3", "超声三号屋", "rgba(0, 144, 242, 0.78)", (columnId) => columnId === "us-room-3"],
+  ["us-room-4", "超声四号屋", "rgba(221, 40, 122, 0.7)", (columnId) => columnId === "us-room-4" || columnId === "us-echo-east"],
   ["us-coordination", "超声统筹", "rgba(124, 92, 191, 0.82)", (columnId) => columnId === "us-coordination-teaching" || columnId === "us-new-coordination" || columnId === "us-coordination-east"],
 ];
-const LEGACY_LOCAL_DATA_KEYS = [
-  "department-schedule.local-versions.v1",
-  "department-schedule.local-draft.v1",
-];
-let schedule = {};
-/** `${dateKey}::${person}` → west | east；缺省为西区，兼容线上单院区数据。 */
-let personCampusByDate = {};
-let preferences = {};
-let manualPreferences = {};
-let versions = [];
-let currentVersion = null;
-let currentPeriodKey = "";
-let query = "";
-let heatmapChart = null;
-let roomChart = null;
-let weekendStatsChart = null;
-let showShiftLabels = false;
-let tableMoveSource = null;
-let tableDragActive = false;
-let dropHighlightSource = null;
-let dropHighlightCells = [];
-let activeDropCell = null;
-let reorderHighlightChip = null;
-let tableChartRefreshPending = false;
-let tableStatus = "拖动姓名换班";
-let heatmapSwapSource = null;
-let heatmapSwapMode = "white";
-let heatmapSwapStatus = "点格换班";
-let annotationMode = "";
-let annotationStatus = "";
-let annotationSaveQueue = Promise.resolve();
-let annotationSaveRevision = 0;
-let versionLoadRevision = 0;
-let heatmapLayoutKey = "";
-let heatmapCampus = "all";
-let canEdit = false;
-let ultrasoundSupervisionEnabled = false;
-let supervisionWarnings = [];
-const annotationsByPeriod = new Map();
-const manualAnnotationsByPeriod = new Map();
-const manualAnnotationSourceErrors = new Set();
-
-const dateLabel = (dateKey) => {
-  const date = new Date(`${dateKey}T00:00:00`);
-  return { date, day: `${date.getMonth() + 1}月${date.getDate()}日`, weekday: `周${weekdays[date.getDay()]}` };
-};
-
-/** 把旧版 campuses 标记拆进东区独立列；云端读取的每条路径都要经过这里。 */
 function migrateEastColumns(scheduleData, campuses) {
   if (!campuses || !Object.keys(campuses).length) return scheduleData;
   Object.keys(scheduleData).forEach((dateKey) => {
@@ -212,6 +241,54 @@ function migrateEastColumns(scheduleData, campuses) {
   return scheduleData;
 }
 
+const LEGACY_LOCAL_DATA_KEYS = [
+  "department-schedule.local-versions.v1",
+  "department-schedule.local-draft.v1",
+];
+let schedule = {};
+let preferences = {};
+let manualPreferences = {};
+let versions = [];
+let currentVersion = null;
+let currentPeriodKey = "";
+let query = "";
+let personSearchIndex = new Map();
+const PERSON_PINYIN = {"丛":"cong","于":"yu","亦":"yi","付":"fu","伊":"yi","俊":"jun","兆":"zhao","全":"quan","军":"jun","冯":"feng","刘":"liu","利":"li","博":"bo","可":"ke","吴":"wu","姝":"shu","娜":"na","婕":"jie","婷":"ting","嫣":"yan","安":"an","家":"jia","川":"chuan","张":"zhang","彭":"peng","徐":"xu","志":"zhi","思":"si","怡":"yi","慜":"min","慧":"hui","懿":"yi","成":"cheng","戴":"dai","扬":"yang","明":"ming","晓":"xiao","曲":"qu","李":"li","杨":"yang","杰":"jie","析":"xi","林":"lin","梁":"liang","梅":"mei","榕":"rong","欣":"xin","段":"duan","江":"jiang","沈":"shen","涵":"han","淳":"chun","烨":"ye","爽":"shuang","王":"wang","珊":"shan","琪":"qi","琳":"lin","瑞":"rui","璇":"xuan","璐":"lu","白":"bai","睿":"rui","祥":"xiang","秋":"qiu","竻":"le","艺":"yi","芳":"fang","芷":"zhi","苏":"su","若":"ruo","莹":"ying","萌":"meng","蓝":"lan","蕾":"lei","袁":"yuan","诗":"shi","赵":"zhao","越":"yue","路":"lu","轩":"xuan","邈":"miao","邝":"kuang","铭":"ming","镜":"jing","闫":"yan","闻":"wen","阳":"yang","陈":"chen","雨":"yu","雪":"xue","雯":"wen","马":"ma","龙":"long"};
+let heatmapChart = null;
+let roomChart = null;
+let weekendStatsChart = null;
+let showShiftLabels = false;
+let heatmapCampus = "all";
+let tableMoveSource = null;
+let tableDragActive = false;
+let dropHighlightSource = null;
+let dropHighlightCells = [];
+let activeDropCell = null;
+let reorderHighlightChip = null;
+let tableChartRefreshPending = false;
+let tableStatus = "拖动姓名换班";
+let heatmapSwapSource = null;
+let heatmapSwapMode = "white";
+let heatmapSwapStatus = "点格换班";
+let annotationMode = "";
+let annotationStatus = "";
+let annotationSaveQueue = Promise.resolve();
+let annotationSaveRevision = 0;
+let versionLoadRevision = 0;
+let heatmapLayoutKey = "";
+let isAuthenticated = false;
+let canEdit = false;
+let ultrasoundSupervisionEnabled = false;
+let supervisionWarnings = [];
+const annotationsByPeriod = new Map();
+const manualAnnotationsByPeriod = new Map();
+const manualAnnotationSourceErrors = new Set();
+
+const dateLabel = (dateKey) => {
+  const date = new Date(`${dateKey}T00:00:00`);
+  return { date, day: `${date.getMonth() + 1}月${date.getDate()}日`, weekday: `周${weekdays[date.getDay()]}` };
+};
+
 function personClass(person) {
   if (thirdGrade.has(person)) return "third";
   if (groupByPerson.get(person) === "一年级") return "first-year";
@@ -225,20 +302,23 @@ function updateAccessModeUI() {
   document.body.classList.toggle("is-guest", !canEdit);
   const badge = document.querySelector("#access-mode-badge");
   const accessButton = document.querySelector("#access-mode-button");
-  const account = canEdit ? (globalThis.ScheduleApi?.currentAccount?.() || "") : "";
-  badge.textContent = canEdit ? (account ? `账号 ${account}` : "管理账号") : "游客账号 · 只读";
+  const account = isAuthenticated ? (globalThis.ScheduleApi?.currentAccount?.() || "") : "";
+  badge.textContent = canEdit ? (account ? `账号 ${account}` : "管理账号") : isAuthenticated ? "游客账号 · 只读" : "未登录";
   badge.classList.toggle("is-editor", canEdit);
-  accessButton.textContent = canEdit ? "退出登录" : "登录";
+  accessButton.textContent = isAuthenticated ? "退出登录" : "登录";
   const saveButton = document.querySelector("#save-version-button");
   if (saveButton) {
-    saveButton.disabled = false;
-    saveButton.title = canEdit ? "另存为新的云端版本号" : "点击后登录管理员账号并另存为新版本";
+    saveButton.disabled = !canEdit;
+    saveButton.title = canEdit ? "另存为新的云端版本号" : "只读模式";
+  }
+  for (const selector of ["#import-button", "#export-button", "#ics-export-button"]) {
+    document.querySelector(selector).disabled = !canEdit;
   }
   updatePeriodNav();
   document.querySelectorAll("#annotation-buttons button").forEach((button) => {
     button.disabled = !canEdit;
   });
-  const isAdmin = account === "admin";
+  const isAdmin = canEdit && account === "admin";
   document.querySelector("#delete-version-button").hidden = !isAdmin;
   document.querySelector("#recycle-bin-button").hidden = !isAdmin;
   if (isAdmin) prefetchTrashedVersions();
@@ -246,34 +326,35 @@ function updateAccessModeUI() {
   tableMoveSource = null;
   heatmapSwapSource = null;
   tableStatus = canEdit ? "拖动姓名换班" : "游客账号 · 只读查看";
-  heatmapSwapStatus = canEdit ? "点格换班" : "游客账号 · 只读查看";
+  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
   if (Object.keys(schedule).length) {
     renderTable();
     renderHeatmap();
   }
 }
 
-async function initializeAccessMode() {
-  try {
-    const session = await globalThis.ScheduleApi?.checkSession();
-    canEdit = Boolean(session?.authenticated);
-  } catch {
-    canEdit = false;
-  }
-  updateAccessModeUI();
-}
-
-async function enterEditorMode() {
-  if (canEdit) return true;
-  if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-  await globalThis.ScheduleApi.ensureAccess();
-  const session = await globalThis.ScheduleApi.checkSession();
-  if (!session?.authenticated) throw new Error("管理员登录失败");
-  canEdit = true;
+function applyScheduleSession(session) {
+  isAuthenticated = session?.authenticated === true;
+  canEdit = isAuthenticated && session.canEdit !== false;
   annotationMode = "";
   updateAccessModeUI();
   updateAnnotationToolbar();
-  return true;
+}
+
+async function signInToSchedule() {
+  if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+  let session = await globalThis.ScheduleApi.checkSession();
+  if (!session?.authenticated) {
+    await globalThis.ScheduleApi.ensureAccess();
+    session = await globalThis.ScheduleApi.checkSession();
+  }
+  if (!session?.authenticated) throw new Error("登录未能建立，请重试");
+  applyScheduleSession(session);
+}
+
+async function enterEditorMode() {
+  if (!isAuthenticated) await signInToSchedule();
+  return canEdit;
 }
 
 async function toggleAccessMode() {
@@ -281,13 +362,13 @@ async function toggleAccessMode() {
   const originalText = button.textContent;
   try {
     button.disabled = true;
-    if (canEdit) {
+    if (isAuthenticated) {
       globalThis.ScheduleApi?.clearAccess();
       window.location.reload();
       return;
     } else {
       button.textContent = "登录中…";
-      await enterEditorMode();
+      await init();
     }
     annotationMode = "";
     updateAccessModeUI();
@@ -315,10 +396,11 @@ function scheduleTableColumns() {
     .map(([id, label]) => {
       if (id === "us-coordination-teaching") return [coordinationColumnId, tableColumnLabel(coordinationColumnId, "超声统筹")];
       return [id, tableColumnLabel(id, label)];
-    });
+    })
+    .sort(([left], [right]) => ({ west: 0, east: 2 }[campusOfColumn(left)] ?? 1)
+      - ({ west: 0, east: 2 }[campusOfColumn(right)] ?? 1));
 }
 
-// 同时识别历史导出表头和带院区的新表头，避免旧Excel无法导回。
 function columnIdFromTableLabel(label) {
   const text = String(label || "").trim();
   return scheduleTableColumns().find(([, title]) => title === text)?.[0]
@@ -343,68 +425,46 @@ function renderTable(dateKeys = null) {
   const table = document.querySelector("#schedule-table");
   const body = table.querySelector("tbody");
   const dates = Object.keys(schedule).sort();
-  const existingRows = dateKeys ? new Map([...body.querySelectorAll("tr[data-date]")].map((row) => [row.dataset.date, row])) : null;
-  const partial = existingRows?.size === dates.length && dates.every((dateKey) => existingRows.has(dateKey));
+  const existingRows = dateKeys ? new Map([...body.querySelectorAll('tr[data-date]')].map(row => [row.dataset.date, row])) : null;
+  const partial = existingRows?.size === dates.length && dates.every(dateKey => existingRows.has(dateKey));
   const changedDates = new Set(dateKeys || []);
   if (partial) {
-    table.querySelectorAll(".is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drag-source, .is-reorder-before, .is-reorder-after").forEach((node) => {
-      node.classList.remove("is-drop-eligible", "is-drop-occupied", "is-drop-active", "is-drag-source", "is-reorder-before", "is-reorder-after");
+    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drag-source, .is-reorder-before, .is-reorder-after').forEach(node => {
+      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drag-source', 'is-reorder-before', 'is-reorder-after');
     });
   }
   const conflictKeys = getWhiteShiftConflictKeys();
   const tableColumns = scheduleTableColumns();
   const dropWarningDates = occupiedDropDates(tableMoveSource);
-  if (!partial) {
-    table.querySelector("thead").innerHTML = `<tr><th class="date-head">日期</th>${tableColumns.map(([id, label]) => {
-      const classes = [
-        id === "night" || id === "outpatient-night" ? "night-head" : "",
-        eastColumnIds.has(id) ? "east-head" : "",
-        tableColumnFill(id) ? "modality-column" : "",
-      ].filter(Boolean).join(" ");
-      return `<th data-column="${id}" class="${classes}" style="--column-bg:${tableColumnFill(id) || "transparent"};--column-head-bg:${tableColumnHeaderFill(id) || "transparent"}">${label}</th>`;
-    }).join("")}</tr>`;
-  }
+  if (!partial) table.querySelector("thead").innerHTML = `<tr><th class="date-head">日期</th>${tableColumns.map(([id, label]) => `<th class="${id === "night" || id === "outpatient-night" ? "night-head" : ""} ${eastColumnIds.has(id) ? "east-head" : ""} ${id === "xray-shooting-east" ? "east-start" : ""}">${label}</th>`).join("")}</tr>`;
   const rowsHTML = dates.map((dateKey, index) => {
-    if (partial && !changedDates.has(dateKey)) return "";
+    if (partial && !changedDates.has(dateKey)) return '';
     const { date, day, weekday } = dateLabel(dateKey);
     const weekend = date.getDay() === 0 || date.getDay() === 6;
     const weekEnd = date.getDay() === 0 && index < dates.length - 1;
     const dayPairs = ultrasoundSupervisionEnabled ? supervisionPairs(schedule[dateKey]) : [];
     const cells = tableColumns.map(([id]) => {
-      const isWestCoordination = id === coordinationColumnId;
-      const isEastCoordination = id === "us-coordination-east";
-      const coordinationCount = isWestCoordination
-        ? new Set(coordinationEntries(schedule[dateKey]).map((item) => item.name)).size
-        : isEastCoordination ? (schedule[dateKey][id] || []).length : 0;
-      const coordinationOver = isWestCoordination && coordinationCount > coordinationCapacity(dateKey);
-      const roster = isWestCoordination
-        ? coordinationEntries(schedule[dateKey]).filter(({ name }) => !query || name.includes(query))
-        : null;
+      const isCoordination = id === coordinationColumnId;
+      const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
+      const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
+      const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
       const pairs = dayPairs.filter((pair) => pair.room === id);
-      const rawNames = roster
-        ? roster.map(({ name }) => name)
-        : (schedule[dateKey][id] || []).filter((name) => !query || name.includes(query)
-          || pairs.some((pair) => (pair.teacher === name || pair.learner === name) && (pair.teacher.includes(query) || pair.learner.includes(query))));
+      const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
       const names = id === "night" ? sortNightRoster(rawNames) : rawNames;
       const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
       const nightLike = id === "night" || id === "outpatient-night";
       const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
-      const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${query && name.includes(query) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
-      const entries = ultrasoundSupervisionEnabled && (id.startsWith("us-room-") && !id.endsWith("-east"))
-        ? roomRosterEntries(schedule[dateKey], id, names)
-        : names.map((name) => [name]);
+      const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${personMatchesQuery(name) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
+      const entries = ultrasoundSupervisionEnabled && id.startsWith("us-room-") ? roomRosterEntries(schedule[dateKey], id, names) : names.map((name) => [name]);
       const content = entries.map((entry) => entry.length > 1
         ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
         : chip(entry[0])).join("");
-      const title = isWestCoordination || isEastCoordination
-        ? `title="统筹${coordinationCount}人${isWestCoordination ? `，上限${coordinationCapacity(dateKey)}人` : ""}"`
-        : "";
-      return `<td data-date="${dateKey}" data-column="${id}" ${title} style="--column-bg:${tableColumnFill(id) || "transparent"}" class="${tableColumnFill(id) ? "modality-column" : ""} ${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? "is-drop-occupied" : ""} ${coordinationOver ? "coordination-capacity-conflict" : ""}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+      return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${id === "xray-shooting-east" ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
     }).join("");
     const rowContent = `<th><strong>${day}</strong><span>${weekday}</span></th>${cells}`;
     if (partial) {
       existingRows.get(dateKey).innerHTML = rowContent;
-      return "";
+      return '';
     }
     const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""}">${rowContent}</tr>`;
     return weekEnd
@@ -419,7 +479,12 @@ function updateTableStatus(conflictKeys = getWhiteShiftConflictKeys()) {
   const status = document.querySelector("#table-filter-state");
   const conflictMessage = conflictKeys.size ? ` · ${conflictKeys.size}处同日多白班冲突` : "";
   const supervisionMessage = supervisionWarnings.length ? ` · ${supervisionWarnings.length}名报告人员待配带教` : "";
-  status.textContent = `${query ? `仅显示“${query}” · ` : ""}${tableStatus}${conflictMessage}${supervisionMessage}`;
+  const matched = matchedPeopleForQuery();
+  const searchMessage = !query ? ""
+    : matched.size === 0 ? `未找到“${query}” · `
+      : matched.size <= 3 ? `已高亮 ${[...matched].join("、")} · `
+        : `已高亮 ${matched.size} 人 · `;
+  status.textContent = `${searchMessage}${tableStatus}${conflictMessage}${supervisionMessage}`;
   status.classList.toggle("has-conflicts", conflictKeys.size > 0);
 }
 
@@ -442,13 +507,12 @@ function weekNumber(dateKey) {
   return Math.floor((currentDate - firstDate) / 86400000 / 7);
 }
 
-function hasWhiteShift(person, dateKey) {
-  return Object.entries(schedule[dateKey] || {}).some(([shiftId, names]) => (
-    shiftId !== "night"
-    && shiftId !== "outpatient-night"
-    && !["annual-leave", "expansion", "rest", "no-night"].includes(shiftId)
-    && names.includes(person)
-  ));
+function isNightColumn(columnId) {
+  return columnId === "night" || columnId === "outpatient-night";
+}
+
+function nightShiftIdsFor(person, dateKey) {
+  return ["night", "outpatient-night"].filter((columnId) => schedule[dateKey]?.[columnId]?.includes(person));
 }
 
 function whiteShiftIdsFor(person, dateKey) {
@@ -474,18 +538,19 @@ function getWhiteShiftConflictKeys() {
 
 function canMoveAssignment(source, targetDateKey, targetColumnId) {
   const storedTarget = storedColumnId(targetColumnId, source?.person);
-  if (!canEdit || !source || !schedule[targetDateKey]) return false;
+  if (!canEdit || !source || !schedule[targetDateKey] || !schedule[source.dateKey]?.[source.columnId]?.includes(source.person)) return false;
   if ((schedule[targetDateKey][storedTarget] || []).includes(source.person)) return false;
-  if (ultrasoundSupervisionEnabled && !eastColumnIds.has(storedTarget)
-    && !canMoveSupervisedAssignment(schedule, source, targetDateKey, storedTarget)) return false;
-  if (source.columnId === "night" || source.columnId === "outpatient-night") {
+  if (ultrasoundSupervisionEnabled && !canMoveSupervisedAssignment(schedule, source, targetDateKey, storedTarget)) return false;
+  const targetMark = parsePreference(preferences[`${source.person}::${targetDateKey}`]).content;
+  if (targetDateKey !== source.dateKey && ["rest", "annual-leave", "expansion"].includes(targetMark)
+    && storedTarget !== targetMark) return false;
+  if (isNightColumn(source.columnId)) {
     const sameWeek = weekNumber(source.dateKey) === weekNumber(targetDateKey);
-    const canTakeNight = hasWhiteShift(source.person, targetDateKey)
-      && !String(preferences[`${source.person}::${targetDateKey}`] || "").includes("no-night");
-    return targetColumnId === source.columnId && sameWeek && canTakeNight;
+    const outgoingNight = source.dateKey === targetDateKey ? source.columnId : undefined;
+    return isNightColumn(storedTarget) && sameWeek
+      && canReceiveNight(source.person, targetDateKey, storedTarget, outgoingNight);
   }
-  if (targetColumnId === "night" || targetColumnId === "outpatient-night") return false;
-  return true;
+  return !isNightColumn(storedTarget);
 }
 
 function moveAssignment(source, targetDateKey, targetColumnId) {
@@ -495,14 +560,14 @@ function moveAssignment(source, targetDateKey, targetColumnId) {
   schedule[source.dateKey][source.columnId] = (schedule[source.dateKey][source.columnId] || [])
     .filter((person) => person !== source.person);
   schedule[targetDateKey][storedTarget] = [...new Set([...(schedule[targetDateKey][storedTarget] || []), source.person])];
-  const nightMove = source.columnId === "night" || source.columnId === "outpatient-night";
-  if (nightMove) normalizeNightRosters();
+  const nightMove = isNightColumn(source.columnId);
+  if (nightMove) {
+    normalizeNightRosters();
+  }
   syncHeatmapPreference(source.person, source.dateKey);
   syncHeatmapPreference(source.person, targetDateKey);
   moveManualManagementAnnotation(source, targetDateKey, storedTarget);
-  const targetLabel = targetColumnId === coordinationColumnId
-    ? "超声统筹"
-    : (columns.find(([id]) => id === storedTarget || id === targetColumnId)?.[1] || storedTarget);
+  const targetLabel = targetColumnId === coordinationColumnId ? "超声统筹" : (columns.find(([id]) => id === storedTarget)?.[1] || storedTarget);
   tableStatus = nightMove
     ? `${source.person}${targetLabel}已单独移至${dateLabel(targetDateKey).day}，白班保持不变`
     : `${source.person}白班已移至${dateLabel(targetDateKey).day}${targetLabel}，夜班保留原位置；如需调整请单独换夜班`;
@@ -957,10 +1022,7 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         } catch (error) {
           if (error.status !== 409 || !error.version?.payload || attempt === 2) throw error;
           syncedRevision = Number(error.version.revision || syncedRevision);
-          rebaseOntoRemote(
-            migrateEastColumns(cloneData(error.version.payload.schedule || {}), error.version.payload.campuses),
-            error.version.payload.preferences,
-          );
+          rebaseOntoRemote(migrateEastColumns(cloneData(error.version.payload.schedule), error.version.payload.campuses), error.version.payload.preferences);
           renderTable();
           renderHeatmap();
         }
@@ -1007,13 +1069,14 @@ function serializePreference({ content, tone }) {
   return [content, tone].filter(Boolean).join("+");
 }
 
-function nextPreference(raw, action) {
+function nextPreference(raw, action, added) {
   if (action === "cancel") return "";
   const parsed = parsePreference(raw);
-  if (action === "day" || action === "night") {
-    if (parsed.tone === action) return serializePreference({ content: parsed.content });
-  } else if (parsed.content === action) {
-    return serializePreference({ tone: parsed.tone });
+  const isTone = action === "day" || action === "night";
+  const field = isTone ? "tone" : "content";
+  if (!added) {
+    if (parsed[field] === action) delete parsed[field];
+    return serializePreference(parsed);
   }
   if (["annual-leave", "rest", "expansion"].includes(action)) return action;
   const result = {
@@ -1022,7 +1085,7 @@ function nextPreference(raw, action) {
       : parsed.content,
     tone: parsed.tone,
   };
-  if (action === "day" || action === "night") {
+  if (isTone) {
     result.tone = action;
     if (action === "night" && result.content === "no-night") result.content = undefined;
   } else {
@@ -1034,6 +1097,7 @@ function nextPreference(raw, action) {
 
 function describePreference(raw) {
   const parsed = parsePreference(raw);
+  if (parsed.content === "outpatient" && parsed.tone === "night") return "门诊白班＋门诊夜班";
   const labels = [];
   if (parsed.content) labels.push(annotationLabels[parsed.content] || parsed.content);
   if (parsed.tone) labels.push(annotationLabels[parsed.tone] || parsed.tone);
@@ -1052,9 +1116,10 @@ function manualAnnotationVersionKey(periodKey = currentPeriodKey) {
   return `manual:${annotationKeyFor(periodKey)}`;
 }
 
-function legacyManualPreferences(values) {
+function legacyManualPreferences(values, fixedMarks = {}) {
   const retained = new Set(['rest', 'no-night', 'annual-leave', 'expansion', 'management', 'outpatient', 'outpatient-night', 'outpatient-follow']);
   return Object.fromEntries(Object.entries(values || {}).flatMap(([key, value]) => {
+    if (value && value === fixedMarks[key]) return [[key, value]];
     const parsed = parsePreference(value);
     return retained.has(parsed.content) ? [[key, serializePreference({ content: parsed.content })]] : [];
   }));
@@ -1069,9 +1134,9 @@ async function fetchManualPreferences(periodKey, legacy, refresh = false) {
   } catch {
     manualAnnotationSourceErrors.add(periodKey);
     if (manualAnnotationsByPeriod.has(periodKey)) return cloneData(manualAnnotationsByPeriod.get(periodKey));
-    return legacyManualPreferences(legacy);
   }
-  return legacyManualPreferences(legacy);
+  const dates = new Set(Object.keys(legacy || {}).map(key => key.split("::")[1]).filter(Boolean));
+  return legacyManualPreferences(legacy, fixedAnnotationsForDates(dates));
 }
 
 function setManualPreference(key, value) {
@@ -1099,9 +1164,20 @@ function moveManualManagementAnnotation(source, targetDateKey, targetColumnId) {
 function manualTooltipHTML(custom) {
   if (!custom || annotationMode) return false;
   const escape = value => String(value || '').replace(/[&<>"']/g, character => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[character]));
-  const annotation = custom.manualAnnotation ? `<br>标注：${escape(custom.manualAnnotation)}` : '';
+  const annotation = custom.plannedAnnotation
+    ? `<br>规则标注：${escape(custom.plannedAnnotation)}`
+    : custom.manualAnnotation ? `<br>标注：${escape(custom.manualAnnotation)}` : '';
   const issues = (custom.issues || []).map(issue => `<div class="heatmap-tip-issue is-${issue.level}">${escape(issue.text)}</div>`).join('');
   return `<b>${escape(custom.personLabel)}</b><br>${escape(custom.dateLabel)}<br>${escape(custom.actualShifts || '无排班')}${annotation}${issues ? `<div class="heatmap-tip-issues">${issues}</div>` : ''}`;
+}
+
+// 优先使用手动的休息约束。其他班次的颜色由实际排班决定。
+function heatmapPreferenceForCell(stored, manual) {
+  const manualContent = parsePreference(manual).content;
+  if (manualContent === "rest" || manualContent === "no-night") return manual;
+  const storedContent = parsePreference(stored).content;
+  if (manualContent && (storedContent === "rest" || storedContent === "no-night")) return "";
+  return stored;
 }
 
 function updateAnnotationToolbar() {
@@ -1175,8 +1251,12 @@ function applyHeatmapAnnotation(person, dateKey) {
     return;
   }
   if (manualAssignModes.has(mode)) {
-    const existingManual = parsePreference(manualPreferences[key] || '');
-    const alreadyManual = mode === 'night' ? existingManual.tone === 'night' : existingManual.content === mode;
+    const manualBefore = manualPreferences[key] || "";
+    const existingManual = parsePreference(manualBefore);
+    const clinicPlan = (mode === "outpatient" || mode === "outpatient-night")
+      && (manualBefore || before) === "outpatient+night"
+      && fixedAnnotationsForDates([dateKey])[key] === "outpatient+night";
+    const alreadyManual = clinicPlan || (mode === "night" ? existingManual.tone === "night" : existingManual.content === mode);
     const existingColumn = manualColumnFor(person, mode);
     const alreadyScheduled = existingColumn && shiftsFor(person, dateKey).some(shift => modalityOfColumn(shift) === modalityOfColumn(existingColumn));
     const result = alreadyScheduled && !alreadyManual
@@ -1189,11 +1269,17 @@ function applyHeatmapAnnotation(person, dateKey) {
       updateAnnotationToolbar();
       return;
     }
-    const value = preferenceForTableToggle(before, mode, result.added);
-    if (value) preferences[key] = value;
-    else delete preferences[key];
-    setManualPreference(key, preferenceForTableToggle(manualPreferences[key] || '', mode, result.added));
-    syncHeatmapPreference(person, dateKey);
+    if (clinicPlan) {
+      // 手动排入或撤下一个门诊班，不改变仍待落实的固定白加夜要求。
+      preferences[key] = "outpatient+night";
+      setManualPreference(key, "outpatient+night");
+    } else {
+      const value = preferenceForTableToggle(before, mode, result.added);
+      if (value) preferences[key] = value;
+      else delete preferences[key];
+      setManualPreference(key, preferenceForTableToggle(manualBefore, mode, result.added));
+      syncHeatmapPreference(person, dateKey);
+    }
     const actionLabel = result.added ? "已排入" : "已撤销";
     heatmapSwapStatus = `${person} ${dateLabel(dateKey).day}${actionLabel}“${annotationLabels[mode]}”`;
     annotationStatus = `${heatmapSwapStatus}，正在自动同步…`;
@@ -1207,15 +1293,14 @@ function applyHeatmapAnnotation(person, dateKey) {
     else updateAnnotationToolbar();
     return;
   }
-  const value = nextPreference(preferences[key], mode);
+  const manualBefore = manualPreferences[key] || "";
+  const displayedBefore = heatmapPreferenceForCell(before, manualBefore);
+  const selected = parsePreference(manualBefore || displayedBefore);
+  const removed = mode === "cancel" || ((mode === "day" || mode === "night") ? selected.tone : selected.content) === mode;
+  const value = nextPreference(displayedBefore, mode, !removed);
   if (value) preferences[key] = value;
   else delete preferences[key];
-  setManualPreference(key, nextPreference(manualPreferences[key] || '', mode));
-  const removed = mode === "cancel" || (before && value !== before && (
-    (mode === "day" || mode === "night")
-      ? parsePreference(before).tone === mode
-      : parsePreference(before).content === mode
-  ));
+  setManualPreference(key, nextPreference(manualBefore, mode, !removed));
   heatmapSwapStatus = mode === "cancel"
     ? `${person} ${dateLabel(dateKey).day}已取消全部指定`
     : `${person} ${dateLabel(dateKey).day}${removed ? "已取消" : "已指定"}“${annotationLabels[mode]}”`;
@@ -1248,7 +1333,7 @@ async function handleHeatmapAnnotationClick(person, dateKey) {
   }
 }
 
-const swapCategoryLabels = { xray: "X线报告", ct: "CT/MRI", us: "超声", night: "夜班" };
+const swapCategoryLabels = { xray: "X线报告", ct: "CT/MRI", us: "超声", outpatient: "门诊白班", night: "夜班" };
 const shiftLabelById = Object.fromEntries(columns);
 
 function dominantModality(shifts) {
@@ -1263,37 +1348,40 @@ function hasNightShift(person, dateKey) {
 }
 
 function swapCategoryFor(person, dateKey) {
-  if (heatmapSwapMode === "night") return hasNightShift(person, dateKey) ? "night" : null;
-  return dominantModality(whiteShiftIdsFor(person, dateKey));
+  if (heatmapSwapMode === "night") return nightShiftIdsFor(person, dateKey).length === 1 ? "night" : null;
+  const shifts = whiteShiftIdsFor(person, dateKey);
+  if (shifts.length !== 1) return null;
+  return shifts[0] === "outpatient" ? "outpatient" : dominantModality(shifts);
 }
 
 function shiftIdsForSwapCategory(person, dateKey, category) {
-  if (category === "night") return hasNightShift(person, dateKey) ? ["night"] : [];
-  return whiteShiftIdsFor(person, dateKey).filter((shiftId) => (
-    category === "xray" ? shiftId.startsWith("xray-")
-      : category === "ct" ? shiftId.startsWith("ct-")
-        : category === "us" ? shiftId.startsWith("us-")
-          : false
+  if (category === "night") return nightShiftIdsFor(person, dateKey);
+  return whiteShiftIdsFor(person, dateKey).filter((shiftId) => modalityOfColumn(shiftId) === category);
+}
+
+function isExclusiveRestPreference(content) {
+  return ["annual-leave", "rest", "expansion", "management"].includes(content);
+}
+
+function canReceiveSwapDay(person, dateKey, incomingWhite, outgoingWhite) {
+  const { content } = parsePreference(preferences[`${person}::${dateKey}`]);
+  const requiresOutpatient = content === "outpatient" && outgoingWhite !== "outpatient";
+  return whiteShiftIdsFor(person, dateKey).every((shiftId) => shiftId === outgoingWhite)
+    && !isExclusiveRestPreference(content)
+    && (!requiresOutpatient || incomingWhite === "outpatient");
+}
+
+function canReceiveNight(person, dateKey, incomingNight, outgoingNight) {
+  const { content } = parsePreference(preferences[`${person}::${dateKey}`]);
+  const hasMatchingWhite = whiteShiftIdsFor(person, dateKey).some((shiftId) => (
+    incomingNight === "outpatient-night"
+      ? shiftId === "outpatient"
+      : ["xray", "ct", "us"].includes(modalityOfColumn(shiftId))
   ));
-}
-
-function isExclusiveRestPreference(person, dateKey) {
-  return ["annual-leave", "rest", "outpatient", "expansion", "management"]
-    .includes(parsePreference(preferences[`${person}::${dateKey}`]).content);
-}
-
-function canReceiveSwapDay(person, dateKey, receivesNight) {
-  const parsed = parsePreference(preferences[`${person}::${dateKey}`]);
-  return whiteShiftIdsFor(person, dateKey).length === 0
-    && !isExclusiveRestPreference(person, dateKey)
-    && !(receivesNight && parsed.content === "no-night");
-}
-
-function canReceiveNight(person, dateKey) {
-  return !hasNightShift(person, dateKey)
-    && hasWhiteShift(person, dateKey)
-    && !isExclusiveRestPreference(person, dateKey)
-    && parsePreference(preferences[`${person}::${dateKey}`]).content !== "no-night";
+  return hasMatchingWhite
+    && nightShiftIdsFor(person, dateKey).every((shiftId) => shiftId === outgoingNight)
+    && !isExclusiveRestPreference(content)
+    && content !== "no-night";
 }
 
 function crossModalitySwapGroup(person) {
@@ -1305,60 +1393,64 @@ function crossModalitySwapGroup(person) {
 }
 
 function isHeatmapSwapCandidate(person, dateKey, category) {
-  if (!canEdit || !heatmapSwapSource || !category) return false;
+  if (!isAuthenticated || !heatmapSwapSource || !category) return false;
   const source = heatmapSwapSource;
-  if (person === source.person || dateKey === source.dateKey) return false;
+  if (person === source.person) return false;
+  const sameDate = dateKey === source.dateKey;
   const sameGroup = groupByPerson.get(person) === source.group;
   const sourceSwapGroup = crossModalitySwapGroup(source.person);
   const crossModalityAllowed = Boolean(sourceSwapGroup)
     && sourceSwapGroup === crossModalitySwapGroup(person);
   if (!sameGroup && !crossModalityAllowed) return false;
   if (source.category === "night") {
+    const sourceNights = nightShiftIdsFor(source.person, source.dateKey);
+    const targetNights = nightShiftIdsFor(person, dateKey);
+    const [sourceNight] = sourceNights;
+    const [targetNight] = targetNights;
     return sameGroup
-      && hasNightShift(source.person, source.dateKey)
-      && hasNightShift(person, dateKey)
-      && canReceiveNight(person, source.dateKey)
-      && canReceiveNight(source.person, dateKey);
+      && sourceNights.length === 1 && targetNights.length === 1
+      && (!sameDate || sourceNight !== targetNight)
+      && canReceiveNight(person, source.dateKey, sourceNight, sameDate ? targetNight : undefined)
+      && canReceiveNight(source.person, dateKey, targetNight, sameDate ? sourceNight : undefined);
   }
-  if (category === "night" || (!crossModalityAllowed && category !== source.category)) return false;
-  const sourceShiftIds = shiftIdsForSwapCategory(source.person, source.dateKey, source.category).sort();
-  const targetShiftIds = shiftIdsForSwapCategory(person, dateKey, category).sort();
-  const sourceHasOnlySelectedShift = whiteShiftIdsFor(source.person, source.dateKey).length === sourceShiftIds.length;
-  const targetHasOnlySelectedShift = whiteShiftIdsFor(person, dateKey).length === targetShiftIds.length;
-  const sameLength = sourceShiftIds.length === 1 && targetShiftIds.length === 1;
-  const sameConcreteShifts = sameLength
-    && sourceShiftIds.every((shiftId, index) => shiftId === targetShiftIds[index]);
-  const crossUsRooms = sameLength
-    && [sourceShiftIds, targetShiftIds].every((ids) => ids.every((shiftId) => shiftId.startsWith("us-room-")));
-  return sourceHasOnlySelectedShift
-    && targetHasOnlySelectedShift
-    && ((crossModalityAllowed && sameLength) || sameConcreteShifts || crossUsRooms)
-    && canReceiveSwapDay(person, source.dateKey, false)
-    && canReceiveSwapDay(source.person, dateKey, false)
+  const crossesOutpatient = (source.category === "outpatient") !== (category === "outpatient");
+  if (category === "night" || (sameDate && !crossesOutpatient)) return false;
+  const sourceShiftIds = shiftIdsForSwapCategory(source.person, source.dateKey, source.category);
+  const targetShiftIds = shiftIdsForSwapCategory(person, dateKey, category);
+  const [sourceWhite] = sourceShiftIds;
+  const [targetWhite] = targetShiftIds;
+  return sourceShiftIds.length === 1 && targetShiftIds.length === 1
+    && whiteShiftIdsFor(source.person, source.dateKey).length === 1
+    && whiteShiftIdsFor(person, dateKey).length === 1
+    && (crossModalityAllowed || crossesOutpatient || sourceWhite === targetWhite
+      || (sourceWhite.startsWith("us-room-") && targetWhite.startsWith("us-room-")))
+    && canReceiveSwapDay(person, source.dateKey, sourceWhite, sameDate ? targetWhite : undefined)
+    && canReceiveSwapDay(source.person, dateKey, targetWhite, sameDate ? sourceWhite : undefined)
     && swapKeepsSupervision(source, { person, dateKey }, sourceShiftIds, targetShiftIds);
 }
 
 function swapKeepsSupervision(source, target, sourceShiftIds, targetShiftIds) {
   if (!ultrasoundSupervisionEnabled) return true;
-  const swapped = (dateKey, shiftIds, from, to) => {
+  return [...new Set([source.dateKey, target.dateKey])].every((dateKey) => {
     const day = cloneData(schedule[dateKey] || {});
-    shiftIds.forEach((shiftId) => {
-      day[shiftId] = (day[shiftId] || []).map((name) => (name === from ? to : name));
+    if (dateKey === source.dateKey) sourceShiftIds.forEach((shiftId) => {
+      day[shiftId] = day[shiftId].map((name) => name === source.person ? target.person : name);
     });
-    return day;
-  };
-  return supervisionLayoutValid(swapped(source.dateKey, sourceShiftIds, source.person, target.person))
-    && supervisionLayoutValid(swapped(target.dateKey, targetShiftIds, target.person, source.person));
+    if (dateKey === target.dateKey) targetShiftIds.forEach((shiftId) => {
+      day[shiftId] = day[shiftId].map((name) => name === target.person ? source.person : name);
+    });
+    return supervisionLayoutValid(day);
+  });
 }
 
 function updateHeatmapSwapStatus() {
   document.querySelectorAll("[data-swap-mode]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.swapMode === heatmapSwapMode));
-    button.disabled = !canEdit;
+    button.disabled = !isAuthenticated;
   });
   const status = document.querySelector("#heatmap-swap-status");
   if (!status) return;
-  status.textContent = heatmapSwapStatus;
+  status.textContent = isAuthenticated && !canEdit && heatmapSwapSource ? `只读预览 · ${heatmapSwapStatus}` : heatmapSwapStatus;
   status.classList.toggle("is-active", Boolean(heatmapSwapSource));
 }
 
@@ -1369,15 +1461,15 @@ function setHeatmapSwapMode(mode) {
   annotationMode = "";
   annotationStatus = "";
   heatmapSwapStatus = mode === "night"
-    ? "换夜班：分别选择两人的科室夜班，只交换夜班，白班保持不变；门诊夜班按固定安排保留"
-    : "换白班：分别选择两人的一个白班，只交换白班，夜班保留原位置";
+    ? "换夜班：门诊与科室夜班可互换，接班日须有对应白班"
+    : "换白班：门诊与科室白班可互换，夜班保留原位置";
   updateAnnotationToolbar();
   renderHeatmap();
 }
 
 function swapHeatmapAssignments(target) {
   const source = heatmapSwapSource;
-  if (!source || !isHeatmapSwapCandidate(target.person, target.dateKey, target.category)) return;
+  if (!canEdit || !source || !isHeatmapSwapCandidate(target.person, target.dateKey, target.category)) return;
   const undoSnapshot = captureScheduleSnapshot();
   const sourceShiftIds = shiftIdsForSwapCategory(source.person, source.dateKey, source.category);
   const targetCategory = source.category === "night" ? "night" : target.category;
@@ -1425,17 +1517,12 @@ function swapHeatmapAssignments(target) {
 }
 
 function handleHeatmapSwapClick(custom) {
-  if (!canEdit) {
-    heatmapSwapSource = null;
-    heatmapSwapStatus = "游客账号仅可查看排班";
-    renderHeatmap();
-    return;
-  }
+  if (!isAuthenticated) return;
   if (!custom?.swappable) {
     heatmapSwapSource = null;
     heatmapSwapStatus = heatmapSwapMode === "night"
-      ? "该单元格没有可交换的科室夜班"
-      : "该单元格没有可交换的业务白班；调整夜班请先点“换夜班”";
+      ? "请选择仅有一个门诊或科室夜班的单元格"
+      : "请选择仅有一个门诊或科室白班的单元格；夜班请用“换夜班”";
     renderHeatmap();
     return;
   }
@@ -1450,10 +1537,10 @@ function handleHeatmapSwapClick(custom) {
     const crossSwapGroup = crossModalitySwapGroup(custom.person);
     const groupNote = crossSwapGroup || "同等级";
     const matchNote = crossSwapGroup
-      ? "X线、CT/MRI或超声班"
-      : custom.category === "us" ? "同班种（超声屋可跨屋互换）" : "同班种";
+      ? "门诊、X线、CT/MRI或超声白班"
+      : "同班种或可与门诊互换的白班";
     heatmapSwapStatus = custom.category === "night"
-      ? `已选择${custom.person} ${custom.dateLabel} 夜班，蓝框为同等级、当日有夜班且双方接班日均有白班的人员，只交换夜班`
+      ? `已选择${custom.person} ${custom.dateLabel} 夜班，蓝框为同等级且双方接班日均有对应白班的人员`
       : isUnmetRest
         ? `已选择${custom.person} ${custom.dateLabel}未满足的指定休息，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，夜班保留在原日期`
         : `已选择${custom.person} ${custom.dateLabel} ${swapCategoryLabels[custom.category]}，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，夜班保留在原日期`;
@@ -1467,7 +1554,11 @@ function handleHeatmapSwapClick(custom) {
     return;
   }
   if (isHeatmapSwapCandidate(custom.person, custom.dateKey, custom.category)) {
-    swapHeatmapAssignments(custom);
+    if (canEdit) swapHeatmapAssignments(custom);
+    else {
+      heatmapSwapStatus = `${custom.person} ${custom.dateLabel}符合换班条件`;
+      renderHeatmap();
+    }
     return;
   }
   const wasNightSelection = heatmapSwapSource?.category === "night";
@@ -1676,6 +1767,40 @@ function alignHeatmapDateLabels(chart, axis) {
   });
 }
 
+// 白班不足但本周未标普休的日子都已上班时，视为标注造成的正常少排。
+function getQuotaWeekIssues(currentDates) {
+  const issues = new Map();
+  for (let start = 0; start < currentDates.length; start += 7) {
+    const weekDates = currentDates.slice(start, start + 7);
+    Object.entries(weeklyQuotas).forEach(([person, quota]) => {
+      if (!people.includes(person) || quotaExceptionKeys.has(`${person}::${weekDates[0]}`)) return;
+      let white = 0;
+      let night = 0;
+      let available = 0;
+      const nightOnly = [];
+      weekDates.forEach((dateKey) => {
+        const hasWhite = whiteShiftIdsFor(person, dateKey).length > 0;
+        const hasNight = nightShiftIdsFor(person, dateKey).length > 0;
+        const rested = parsePreference(preferences[`${person}::${dateKey}`]).content === "rest"
+          || Boolean(schedule[dateKey]?.rest?.includes(person));
+        if (hasWhite) white += 1;
+        if (hasNight) night += 1;
+        if (hasNight && !hasWhite) nightOnly.push(dateKey);
+        if (!rested || hasWhite) available += 1;
+      });
+      const restLimited = white < quota.white && white >= available;
+      const texts = [];
+      if (white > quota.white || (white < quota.white && !restLimited)
+        || (!restLimited && night !== quota.night) || (restLimited && night > quota.night)) {
+        texts.push(`本周${white}白${night}夜，配额${quota.white}白${quota.night}夜`);
+      }
+      nightOnly.forEach((dateKey) => texts.push(`${dateLabel(dateKey).day}夜班当天无白班`));
+      if (texts.length) weekDates.forEach((dateKey) => issues.set(`${person}::${dateKey}`, texts.join("；")));
+    });
+  }
+  return issues;
+}
+
 function heatmapShiftsForCampus(shifts, campus = heatmapCampus) {
   return campus === "all" ? shifts : shifts.filter((shift) => {
     const shiftCampus = campusOfColumn(shift);
@@ -1688,7 +1813,7 @@ function setHeatmapCampus(campus) {
   if (!["all", "west", "east"].includes(campus) || campus === heatmapCampus) return;
   heatmapCampus = campus;
   heatmapSwapSource = null;
-  heatmapSwapStatus = canEdit ? "点格换班" : "游客账号 · 只读查看";
+  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
   document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.heatmapCampus === campus));
   });
@@ -1702,6 +1827,8 @@ function renderHeatmap() {
   const streakSeverityByCell = getStreakSeverityByCell(currentDates);
   const nightStreakByCell = getNightStreakByCell(currentDates);
   const doubleWeekendNightCells = getDoubleWeekendNightCells(currentDates);
+  const quotaWeekIssues = getQuotaWeekIssues(currentDates);
+  const searchMatchedPeople = matchedPeopleForQuery();
   const axisCategories = heatmapDates.flatMap((dateKey, dateIndex) => (
     dateIndex > 0 && dateIndex % 7 === 0
       ? ["", String(new Date(`${dateKey}T00:00:00`).getDate())]
@@ -1738,30 +1865,37 @@ function renderHeatmap() {
     us: "rgba(220, 120, 160, 0.55)",
     conflict: "rgba(220, 38, 38, 0.78)",
   };
-  const shiftLabels = Object.fromEntries([...columns, ...scheduleTableColumns()]);
-  coordinationSourceColumns.forEach((id) => { shiftLabels[id] = tableColumnLabel(coordinationColumnId, "超声统筹"); });
+  const shiftLabels = Object.fromEntries(columns.map(([id, label]) => [id, tableColumnLabel(id, label)]));
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
+  const fixedMarks = fixedAnnotationsForDates(heatmapDates);
   const points = visiblePeople.flatMap((person, personIndex) => heatmapDates.map((dateKey, dateIndex) => {
     const x = dateIndex + Math.floor(dateIndex / 7);
     const allShifts = shiftsFor(person, dateKey);
     const shifts = heatmapShiftsForCampus(allShifts);
-    const campusHidden = allShifts.length > 0 && shifts.length === 0;
-    const preference = campusHidden ? "" : preferences[`${person}::${dateKey}`];
+    const campusHidden = allShifts.length > 0 && !shifts.length;
+    const key = `${person}::${dateKey}`;
+    const stored = campusHidden ? "" : preferences[key];
+    const manual = campusHidden ? "" : manualPreferences[key];
+    const preference = heatmapPreferenceForCell(stored, manual);
+    const planned = pendingFixedAnnotation(fixedMarks[key], stored, manual, shifts);
     const effective = effectivePreference(preference, shifts);
     const parsed = parsePreference(effective);
     const restHonored = parsed.content === "rest" && shifts.length === 0;
-    const category = mainHeatmapCategory(preference, shifts);
-    const swapCategory = campusHidden ? null : heatmapSwapMode === "night"
-      ? (shifts.includes("night") ? "night" : null) : dominantModality(shifts);
+    const category = planned?.category || mainHeatmapCategory(preference, shifts);
+    const categoryForCell = swapCategoryFor(person, dateKey);
+    const swapCategory = categoryForCell && shiftIdsForSwapCategory(person, dateKey, categoryForCell).some(id => shifts.includes(id))
+      ? categoryForCell : null;
     const isSwapSelected = Boolean(heatmapSwapSource
       && person === heatmapSwapSource.person
       && dateKey === heatmapSwapSource.dateKey);
     const isSwapCandidate = isHeatmapSwapCandidate(person, dateKey, swapCategory);
-    const streak = campusHidden ? null : streakSeverityByCell.get(`${person}::${dateKey}`);
+    const streak = !campusHidden && streakSeverityByCell.get(`${person}::${dateKey}`);
     const streakSeverity = streak?.level;
-    const nightStreakLength = !campusHidden && shifts.some((shift) => shift === "night" || shift === "outpatient-night") ? nightStreakByCell.get(`${person}::${dateKey}`) : null;
-    const doubleWeekendNight = !campusHidden && shifts.some((shift) => shift === "night" || shift === "outpatient-night") && doubleWeekendNightCells.has(`${person}::${dateKey}`);
+    const nightStreakLength = shifts.some(isNightColumn) ? nightStreakByCell.get(`${person}::${dateKey}`) : null;
+    const doubleWeekendNight = shifts.some(isNightColumn) && doubleWeekendNightCells.has(`${person}::${dateKey}`);
+    const quotaWeekIssue = !campusHidden && quotaWeekIssues.get(`${person}::${dateKey}`);
+    const searchMatched = searchMatchedPeople.has(person);
     const hasWhiteConflict = !campusHidden && whiteShiftIdsFor(person, dateKey).length > 1;
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
@@ -1780,21 +1914,24 @@ function renderHeatmap() {
       },
       nightStreakLength && { level: "danger", text: `连续夜班${nightStreakLength}天` },
       doubleWeekendNight && { level: "danger", text: "双周末夜班" },
+      quotaWeekIssue && { level: "warn", text: quotaWeekIssue },
+      searchMatched && { level: "warn", text: "检索匹配" },
     ].filter(Boolean);
     const pointClassName = isSwapSelected ? "heatmap-swap-selected"
       : isSwapCandidate ? "heatmap-swap-candidate"
         : [
-          canEdit && swapCategory ? "heatmap-swap-ready" : "",
+          isAuthenticated && swapCategory ? "heatmap-swap-ready" : "",
           (category === "rest" || (parsed.content === "no-night" && !shifts.length)) ? "heatmap-clear-fill" : "",
           nightStreakLength ? "night-streak" : streakSeverity || "",
           doubleWeekendNight ? "weekend-night-border" : "",
+          quotaWeekIssue && !nightStreakLength && !streakSeverity && !doubleWeekendNight ? "quota-week-border" : "",
+          searchMatched && !nightStreakLength && !streakSeverity && !doubleWeekendNight && !quotaWeekIssue ? "search-match-border" : "",
         ].filter(Boolean).join(" ");
     return {
       x,
       y: yPositions[personIndex],
       value: 1,
-      color: campusHidden ? "rgba(244, 246, 249, 0.92)"
-        : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
+      color: campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
         : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "transparent"
           : colors[category],
       className: pointClassName,
@@ -1804,15 +1941,16 @@ function renderHeatmap() {
         personLabel: displayReportName(person, shifts.find((shift) => shift.startsWith("us-")) || ""),
         campusHidden,
         manualAnnotation: campusHidden ? "" : describePreference(manualPreferenceForCell(person, dateKey)),
+        plannedAnnotation: planned?.label || "",
         actualShifts: campusHidden ? `无${heatmapCampus === "east" ? "东区" : "西区"}排班` : labels.join("、"),
         dateKey,
         dateLabel: `${day} ${weekday}`,
         issues,
-        marker: campusHidden ? "" : mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
+        marker: campusHidden ? "" : planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
         noNight: parsed.content === "no-night",
         conflict: hasWhiteConflict,
         category: swapCategory,
-        swappable: canEdit && Boolean(swapCategory),
+        swappable: isAuthenticated && Boolean(swapCategory),
         streakSeverity,
         nightStreakLength,
       },
@@ -1996,10 +2134,14 @@ async function exportExcel() {
     totalSheet.addRow(["日期", ...exportColumns.map(([, label]) => label)]);
     const header = totalSheet.getRow(1);
     header.height = 25;
-    const exportColumnFills = Object.fromEntries(exportColumns.map(([id]) => [
-      id, tableColumnFill(id) ? `FF${tableColumnFill(id).slice(1).toUpperCase()}` : "",
-    ]));
-    const plainHeaderColumns = new Set(["management", "outpatient", "expansion", "annual-leave"]);
+    const exportColumnFills = Object.fromEntries(exportColumns.map(([id]) => {
+      if (campusOfColumn(id) === "east") return [id, "FF" + tableColumnFill(id).slice(1).toUpperCase()];
+      if (id.startsWith("xray-")) return [id, "FFFFF2CC"];
+      if (id.startsWith("ct-")) return [id, "FFE0EAF6"];
+      if (id.startsWith("us-")) return [id, "FFE3ECDB"];
+      return [id, ""];
+    }));
+    const plainHeaderColumns = new Set(["night", "management", "outpatient", "outpatient-night", "expansion", "annual-leave"]);
     const exportGroup = (columnId) => {
       if (!columnId) return "date";
       if (columnId.startsWith("xray-")) return "xray";
@@ -2021,8 +2163,7 @@ async function exportExcel() {
     };
     header.eachCell((cell, columnNumber) => {
       const columnId = columnNumber === 1 ? "" : exportColumns[columnNumber - 2]?.[0];
-      const headerFill = tableColumnHeaderFill(columnId);
-      const fill = headerFill ? `FF${headerFill.slice(1).toUpperCase()}` : exportColumnFills[columnId];
+      const fill = exportColumnFills[columnId];
       if (!columnId || plainHeaderColumns.has(columnId)) {
         cell.font = { bold: true, color: { argb: "FF000000" } };
         cell.fill = { type: "pattern", pattern: "none" };
@@ -2037,10 +2178,8 @@ async function exportExcel() {
     dates.forEach((dateKey, index) => {
       const { day, weekday, date } = dateLabel(dateKey);
       const row = totalSheet.addRow([`${day} ${weekday}`, ...exportColumns.map(([id]) => {
-        const names = id === coordinationColumnId
-          ? coordinationEntries(schedule[dateKey]).map(({ name }) => name)
-          : (schedule[dateKey][id] || []);
-        if (ultrasoundSupervisionEnabled && id.startsWith("us-room-") && !id.endsWith("-east")) {
+        const names = id === coordinationColumnId ? coordinationEntries(schedule[dateKey]).map(({ name }) => name) : (schedule[dateKey][id] || []);
+        if (ultrasoundSupervisionEnabled && id.startsWith("us-room-")) {
           return roomRosterEntries(schedule[dateKey], id, names).map(reportRosterEntryText).join("、");
         }
         return (id === "night" ? sortNightRoster(names) : names).map((name) => displayReportName(name, id)).join("、");
@@ -2186,7 +2325,7 @@ function scheduleFromWorksheet(sheet) {
     const dateKey = dateKeyFromExcelValue(row.getCell(1).value);
     if (!dateKey) return;
     dateCount += 1;
-    const day = nextSchedule[dateKey] || {};
+    const day = {};
     columnIds.forEach((columnId, columnNumber) => {
       if (!columnId) return;
       const cell = row.getCell(columnNumber);
@@ -2199,16 +2338,14 @@ function scheduleFromWorksheet(sheet) {
         });
         return;
       }
-      day[columnId] = columnId === "night"
-        ? sortNightRoster([...new Set([...(day[columnId] || []), ...kept])])
-        : [...new Set([...(day[columnId] || []), ...kept])];
+      day[columnId] = columnId === "night" ? sortNightRoster(kept) : kept;
     });
     nextSchedule[dateKey] = day;
   });
   if (!dateCount) throw new Error("没有读到日期，请确认第一列是「9月28日 周一」这样的日期");
   const coveredColumns = new Set(columnIds.filter(Boolean).flatMap((columnId) => columnId === coordinationColumnId ? coordinationSourceColumns : [columnId]));
   if ([...coveredColumns].some((columnId) => columnId.startsWith("us-room-"))) coveredColumns.add("us-report");
-  return { schedule: nextSchedule, campuses: {}, coveredColumns: [...coveredColumns], unknownNames: [...unknownNames] };
+  return { schedule: nextSchedule, coveredColumns: [...coveredColumns], unknownNames: [...unknownNames] };
 }
 
 // 与已有周期重叠最多的那个周期；Excel 大部分日期不在任何已有周期时，按完整周新建周期。
@@ -2242,18 +2379,12 @@ function importTargetPeriod(dateKeys, periodKeys) {
 
 async function importBaseFor(periodKey, knownVersions) {
   if (periodKey === currentPeriodKey) {
-    return {
-      schedule: cloneData(schedule),
-      campuses: cloneData(personCampusByDate),
-      preferences: cloneData(preferences),
-      manualPreferences: cloneData(manualPreferences),
-      supervision: ultrasoundSupervisionEnabled,
-    };
+    return { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences), supervision: ultrasoundSupervisionEnabled };
   }
   const meta = knownVersions
     .filter((item) => item.periodKey === periodKey)
     .sort((left, right) => versionNumberOf(right) - versionNumberOf(left))[0];
-  if (!meta) return { schedule: {}, campuses: {}, preferences: {}, manualPreferences: {}, supervision: ultrasoundSupervisionEnabled };
+  if (!meta) return { schedule: {}, preferences: {}, manualPreferences: {}, supervision: ultrasoundSupervisionEnabled };
   if (!meta.payload) meta.payload = cloneData((await ScheduleApi.getVersion(meta.id)).version.payload);
   let basePreferences = annotationsByPeriod.get(periodKey);
   if (!basePreferences) {
@@ -2262,7 +2393,6 @@ async function importBaseFor(periodKey, knownVersions) {
   }
   return {
     schedule: migrateEastColumns(cloneData(meta.payload.schedule || {}), meta.payload.campuses),
-    campuses: {},
     preferences: cloneData(basePreferences || {}),
     manualPreferences: await fetchManualPreferences(periodKey, basePreferences || {}),
     supervision: Boolean(meta.payload.ultrasoundSupervision?.enabled),
@@ -2273,7 +2403,6 @@ async function importExcelFile(file) {
   const button = document.querySelector("#import-button");
   const originalText = button?.textContent || "导入 Excel";
   const previousSchedule = schedule;
-  const previousCampuses = personCampusByDate;
   const previousPreferences = preferences;
   const previousManualPreferences = manualPreferences;
   const previousSupervision = ultrasoundSupervisionEnabled;
@@ -2299,21 +2428,13 @@ async function importExcelFile(file) {
     const appliedDates = importedDates.filter((dateKey) => dateKey >= periodStart && dateKey <= periodEnd);
     const base = await importBaseFor(periodKey, knownVersions);
     const merged = base.schedule;
-    const mergedCampuses = { ...(base.campuses || {}) };
     for (let dateKey = periodStart; dateKey <= periodEnd; dateKey = dateKeyPlusDay(dateKey, 1)) merged[dateKey] ||= {};
     appliedDates.forEach((dateKey) => {
       const day = { ...merged[dateKey] };
       imported.coveredColumns.forEach((columnId) => delete day[columnId]);
       merged[dateKey] = { ...day, ...imported.schedule[dateKey] };
-      Object.keys(mergedCampuses).forEach((key) => {
-        if (key.startsWith(`${dateKey}::`)) delete mergedCampuses[key];
-      });
-      Object.entries(imported.campuses || {}).forEach(([key, campus]) => {
-        if (key.startsWith(`${dateKey}::`)) mergedCampuses[key] = campus;
-      });
     });
     schedule = merged;
-    personCampusByDate = mergedCampuses;
     ultrasoundSupervisionEnabled = base.supervision;
     normalizeNightRosters();
     applyUltrasoundAllocation();
@@ -2328,10 +2449,8 @@ async function importExcelFile(file) {
       ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
       preferences: importedPreferences,
       schedule: cloneData(schedule),
-      campuses: cloneData(personCampusByDate),
     };
     schedule = previousSchedule;
-    personCampusByDate = previousCampuses;
     preferences = previousPreferences;
     manualPreferences = previousManualPreferences;
     ultrasoundSupervisionEnabled = previousSupervision;
@@ -2357,7 +2476,6 @@ async function importExcelFile(file) {
     renderTable();
   } catch (error) {
     schedule = previousSchedule;
-    personCampusByDate = previousCampuses;
     preferences = previousPreferences;
     manualPreferences = previousManualPreferences;
     ultrasoundSupervisionEnabled = previousSupervision;
@@ -2491,7 +2609,7 @@ function calendarDefaultPerson() {
   if (!searched) return people[0];
   const exact = people.find((person) => person === searched);
   if (exact) return exact;
-  const matches = people.filter((person) => person.includes(searched));
+  const matches = people.filter((person) => personMatchesQuery(person, searched));
   return matches.length === 1 ? matches[0] : people[0];
 }
 
@@ -2811,7 +2929,7 @@ function periodMonth(periodKey) {
 function requestedPeriodToken() {
   const query = new URLSearchParams(window.location.search).get("period");
   if (query) return query;
-  const match = window.location.pathname.match(/\/schedule\d*\/(0?[1-9]|1[0-2])\/?$/);
+  const match = window.location.pathname.match(/\/schedule_dev\/(0?[1-9]|1[0-2])\/?$/);
   return match ? String(Number(match[1])) : "";
 }
 
@@ -2875,7 +2993,7 @@ function periodKeyFrom(start, weeks) {
 async function createNextPeriod(periodKey) {
   if (!canEdit && !(await enterEditorMode())) return false;
   await ScheduleApi.ensureAccess();
-  const cloudVersions = await fetchCloudVersions().catch(() => []);
+  const cloudVersions = await fetchCloudVersions();
   const existing = cloudVersions.find((item) => item.periodKey === periodKey);
   if (existing) {
     if (!versions.some((item) => item.id === existing.id)) versions = [existing, ...versions];
@@ -2892,7 +3010,7 @@ async function createNextPeriod(periodKey) {
     periodKey,
     savedAt: new Date().toISOString(),
     ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
-    preferences: {},
+    preferences: fixedAnnotationsForDates(Object.keys(blank)),
     schedule: blank,
   };
   const result = await ScheduleApi.createVersion(payload);
@@ -2986,24 +3104,7 @@ const undoLimit = 40;
 let undoOwner = null;
 
 function captureScheduleSnapshot() {
-  return {
-    schedule: cloneData(schedule),
-    preferences: cloneData(preferences),
-    manualPreferences: cloneData(manualPreferences),
-    campuses: cloneData(personCampusByDate),
-  };
-}
-
-function changedCampusEntries(base, current) {
-  const left = base || {};
-  const right = current || {};
-  const diff = new Map();
-  new Set([...Object.keys(left), ...Object.keys(right)]).forEach((key) => {
-    const before = left[key] || "";
-    const after = right[key] || "";
-    if (before !== after) diff.set(key, after);
-  });
-  return diff;
+  return { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences) };
 }
 
 function updateUndoButtons() {
@@ -3030,7 +3131,6 @@ function historyDiff(fromSnapshot, toSnapshot) {
     schedule: Object.fromEntries(changedScheduleCells(fromSnapshot.schedule, toSnapshot.schedule)),
     preferences: Object.fromEntries(changedPreferenceEntries(fromSnapshot.preferences, toSnapshot.preferences)),
     manualPreferences: Object.fromEntries(changedPreferenceEntries(fromSnapshot.manualPreferences, toSnapshot.manualPreferences)),
-    campuses: Object.fromEntries(changedCampusEntries(fromSnapshot.campuses, toSnapshot.campuses)),
   };
 }
 
@@ -3038,10 +3138,7 @@ function commitUndo(beforeSnapshot) {
   if (!beforeSnapshot || !canEdit) return;
   const afterSnapshot = captureScheduleSnapshot();
   const redo = historyDiff(beforeSnapshot, afterSnapshot);
-  if (!Object.keys(redo.schedule).length
-    && !Object.keys(redo.preferences).length
-    && !Object.keys(redo.manualPreferences).length
-    && !Object.keys(redo.campuses).length) return;
+  if (!Object.keys(redo.schedule).length && !Object.keys(redo.preferences).length && !Object.keys(redo.manualPreferences).length) return;
   undoStack.push({ undo: historyDiff(afterSnapshot, beforeSnapshot), redo });
   if (undoStack.length > undoLimit) undoStack.shift();
   redoStack.length = 0;
@@ -3059,7 +3156,6 @@ function applyOwnedChange(nextValues, expectedValues) {
   const scheduleDiff = new Map();
   const preferenceDiff = new Map();
   const manualDiff = new Map();
-  const campusDiff = new Map();
   let applied = 0;
   let skipped = 0;
   Object.entries(nextValues.schedule || {}).forEach(([key, value]) => {
@@ -3095,24 +3191,7 @@ function applyOwnedChange(nextValues, expectedValues) {
     applyPreferenceDiff(preferences, preferenceDiff);
     if (currentPeriodKey) annotationsByPeriod.set(currentPeriodKey, cloneData(preferences));
   }
-  Object.entries(nextValues.campuses || {}).forEach(([key, value]) => {
-    if ((personCampusByDate[key] || "") !== (expectedValues.campuses?.[key] ?? "")) {
-      skipped += 1;
-      return;
-    }
-    campusDiff.set(key, value);
-    applied += 1;
-  });
-  campusDiff.forEach((value, key) => {
-    if (value) personCampusByDate[key] = value;
-    else delete personCampusByDate[key];
-  });
-  return {
-    applied,
-    skipped,
-    schedule: scheduleDiff.size > 0 || campusDiff.size > 0,
-    preferences: preferenceDiff.size > 0 || manualDiff.size > 0,
-  };
+  return { applied, skipped, schedule: scheduleDiff.size > 0, preferences: preferenceDiff.size > 0 || manualDiff.size > 0 };
 }
 
 function finishHistoryChange(result, notice) {
@@ -3348,7 +3427,6 @@ async function loadVersion(versionId) {
   }
   if (revision !== versionLoadRevision) return;
   schedule = migrateEastColumns(cloneData(payload.schedule), payload.campuses);
-  personCampusByDate = {};
   normalizeNightRosters();
   ultrasoundSupervisionEnabled = Boolean(payload.ultrasoundSupervision?.enabled);
   applyUltrasoundAllocation();
@@ -3387,7 +3465,7 @@ async function loadVersion(versionId) {
   tableMoveSource = null;
   tableStatus = canEdit ? "拖动姓名换班" : "游客账号 · 只读查看";
   heatmapSwapSource = null;
-  heatmapSwapStatus = canEdit ? "点格换班" : "游客账号 · 只读查看";
+  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
   updatePeriodDisplay(payload.periodKey || currentPeriodKey);
   document.querySelector("#day-count").textContent = Object.keys(schedule).length;
   renderVersionOptions(meta.id);
@@ -3482,7 +3560,7 @@ async function init() {
     loading.textContent = "正在从云端载入排班…";
     loading.classList.remove("is-hidden");
     if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-    if (!(await enterEditorMode())) throw new Error("已取消设备配对");
+    await signInToSchedule();
     loading.textContent = "正在从云端载入排班…";
     const [rosterResult, cloudVersions] = await Promise.all([
       ScheduleApi.getRoster(),
@@ -3493,6 +3571,7 @@ async function init() {
     if (!versions.length) throw new Error("云端暂无排班版本");
     renderVersionOptions();
     document.querySelector("#people-count").textContent = people.length;
+    document.querySelector("#role-count").textContent = scheduleTableColumns().length;
     const requestedPeriod = requestedPeriodToken();
     const latestPeriod = knownPeriodKeys().at(-1);
     const preferred = versions.find((item) => versionMatchesRequest(item, requestedPeriod))
@@ -3521,6 +3600,7 @@ document.querySelector("#person-search").addEventListener("input", (event) => {
   query = event.target.value.trim();
   renderTable();
   renderHeatmap();
+  if (query) requestAnimationFrame(scrollToSearchMatch);
 });
 const scheduleTable = document.querySelector("#schedule-table");
 scheduleTable.addEventListener("dragstart", (event) => {
@@ -3773,6 +3853,9 @@ document.querySelector("#recycle-list").addEventListener("click", async (event) 
   }
 });
 document.querySelector("#access-mode-button").addEventListener("click", toggleAccessMode);
+window.addEventListener("schedule-access-paired", (event) => {
+  if (isAuthenticated) applyScheduleSession(event.detail);
+});
 document.querySelector("#previous-period-button").addEventListener("click", () => switchPeriod(-1));
 document.querySelector("#next-period-button").addEventListener("click", () => switchPeriod(1));
 document.querySelector("#version-select").addEventListener("change", async (event) => {
@@ -3791,11 +3874,11 @@ document.querySelector("#shift-label-toggle").addEventListener("click", (event) 
   event.currentTarget.textContent = showShiftLabels ? "隐藏标签" : "显示标签";
   renderHeatmap();
 });
-document.querySelectorAll("[data-swap-mode]").forEach((button) => {
-  button.addEventListener("click", () => setHeatmapSwapMode(button.dataset.swapMode));
-});
 document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
   button.addEventListener("click", () => setHeatmapCampus(button.dataset.heatmapCampus));
+});
+document.querySelectorAll("[data-swap-mode]").forEach((button) => {
+  button.addEventListener("click", () => setHeatmapSwapMode(button.dataset.swapMode));
 });
 document.querySelector("#annotation-buttons").addEventListener("click", (event) => {
   if (!canEdit) return;
@@ -3818,11 +3901,18 @@ window.addEventListener("resize", () => {
 document.querySelector("#undo-button").addEventListener("click", undoScheduleEdit);
 document.querySelector("#redo-button").addEventListener("click", redoScheduleEdit);
 window.addEventListener("keydown", (event) => {
+  const meta = event.metaKey || event.ctrlKey;
+  const key = event.key.toLowerCase();
+  if (meta && !event.altKey && key === "k") {
+    event.preventDefault();
+    const input = document.querySelector("#person-search");
+    input.focus();
+    input.select();
+    return;
+  }
   const typing = event.target.closest("input, textarea, select, [contenteditable='true']");
   if (typing) return;
-  const meta = event.metaKey || event.ctrlKey;
   if (!meta || event.altKey) return;
-  const key = event.key.toLowerCase();
   const undo = key === "z" && !event.shiftKey;
   const redo = (key === "z" && event.shiftKey) || key === "y";
   if (!undo && !redo) return;
@@ -3830,4 +3920,4 @@ window.addEventListener("keydown", (event) => {
   if (undo) undoScheduleEdit();
   else redoScheduleEdit();
 });
-initializeAccessMode().finally(init);
+init();
