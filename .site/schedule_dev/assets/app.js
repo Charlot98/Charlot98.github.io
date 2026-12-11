@@ -258,6 +258,7 @@ let heatmapChart = null;
 let roomChart = null;
 let weekendStatsChart = null;
 let showShiftLabels = false;
+let showExtraTableColumns = false;
 let heatmapCampus = "all";
 let tableMoveSource = null;
 let tableDragActive = false;
@@ -434,7 +435,7 @@ function renderTable(dateKeys = null) {
     });
   }
   const conflictKeys = getWhiteShiftConflictKeys();
-  const tableColumns = scheduleTableColumns();
+  const tableColumns = scheduleTableColumns().filter(([id]) => showExtraTableColumns || (id !== "night" && id !== "expansion"));
   const dropWarningDates = occupiedDropDates(tableMoveSource);
   if (!partial) table.querySelector("thead").innerHTML = `<tr><th class="date-head">日期</th>${tableColumns.map(([id, label]) => `<th class="${id === "night" || id === "outpatient-night" ? "night-head" : ""} ${eastColumnIds.has(id) ? "east-head" : ""} ${id === "xray-shooting-east" ? "east-start" : ""}">${label}</th>`).join("")}</tr>`;
   const rowsHTML = dates.map((dateKey, index) => {
@@ -3543,6 +3544,17 @@ async function init() {
   }
 }
 
+const personSearchMenu = document.querySelector("#person-search-menu");
+personSearchMenu?.addEventListener("toggle", () => {
+  if (personSearchMenu.open) document.querySelector("#person-search").focus();
+});
+personSearchMenu?.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && personSearchMenu.open) {
+    event.preventDefault();
+    personSearchMenu.open = false;
+    personSearchMenu.querySelector("summary").focus();
+  }
+});
 document.querySelector("#person-search").addEventListener("input", (event) => {
   query = event.target.value.trim();
   renderTable();
@@ -3550,6 +3562,14 @@ document.querySelector("#person-search").addEventListener("input", (event) => {
   if (query) requestAnimationFrame(scrollToSearchMatch);
 });
 const scheduleTable = document.querySelector("#schedule-table");
+document.querySelector("#table-extra-columns")?.addEventListener("click", (event) => {
+  showExtraTableColumns = !showExtraTableColumns;
+  tableMoveSource = null;
+  const button = event.currentTarget;
+  button.setAttribute("aria-expanded", String(showExtraTableColumns));
+  button.textContent = showExtraTableColumns ? "隐藏夜班和拓展" : "显示夜班和拓展";
+  renderTable();
+});
 scheduleTable.addEventListener("dragstart", (event) => {
   if (!canEdit) {
     event.preventDefault();
@@ -3852,6 +3872,7 @@ window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   if (meta && !event.altKey && key === "k") {
     event.preventDefault();
+    if (personSearchMenu) personSearchMenu.open = true;
     const input = document.querySelector("#person-search");
     input.focus();
     input.select();

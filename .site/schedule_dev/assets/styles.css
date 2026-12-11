@@ -628,3 +628,16 @@ body.rules-open { overflow: hidden; }
 .campus-switch button { min-width: 58px; height: 28px; padding: 0 12px; border: 0; border-radius: 5px; background: transparent; color: #526477; font-size: 12px; font-weight: 700; }
 .campus-switch button:hover { background: #dde8f2; }
 .campus-switch button[aria-pressed="true"] { background: var(--navy); color: #fff; }
+
+.page-header:has(> .header-actions:only-child) { justify-content: flex-end; }
+.search-menu { position: relative; flex: none; }
+#table-extra-columns { margin-left: auto; }
+.search-menu summary { display: grid; width: 35px; height: 35px; place-items: center; padding: 0; list-style: none; cursor: pointer; }
+.search-menu summary::-webkit-details-marker { display: none; }
+.search-menu summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.search-icon { display: block; position: relative; width: 13px; height: 13px; border: 2px solid currentColor; border-radius: 50%; }
+.search-icon::after { content: ""; position: absolute; width: 7px; height: 2px; left: 8px; top: 9px; background: currentColor; transform: rotate(45deg); }
+.search-popover { position: absolute; z-index: 9; top: calc(100% + 5px); left: 0; padding: 7px; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 4px 12px rgb(15 45 80 / 12%); }
+@media (max-width: 640px) {
+  .search-popover { position: static; width: min(225px, calc(100vw - 55px)); margin-top: 4px; }
+}

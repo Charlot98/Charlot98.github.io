@@ -15,14 +15,11 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=58" />
+    <link rel="stylesheet" href="./assets/styles.css?v=60" />
   </head>
   <body>
     <main class="app-shell">
       <header class="page-header">
-        <div>
-          <h1>排班总览</h1>
-        </div>
         <div class="header-actions">
           <div class="presence-card" id="presence-card" aria-label="正在编辑的人员">
             <span>正在编辑</span>
@@ -50,10 +47,12 @@
         </label>
         <button class="secondary-button" id="delete-version-button" type="button" hidden>删除此版本</button>
         <button class="secondary-button" id="recycle-bin-button" type="button" hidden>回收站</button>
-        <label class="search-field">
-          <span>查找人员 <kbd>Ctrl/⌘ K</kbd></span>
-          <input id="person-search" type="search" placeholder="姓名 / 缩写 / 拼音" autocomplete="off" />
-        </label>
+        <details class="search-menu" id="person-search-menu">
+          <summary class="secondary-button" aria-label="搜索人员" title="搜索人员（Ctrl/⌘ K）"><i class="search-icon" aria-hidden="true"></i></summary>
+          <div class="search-field search-popover">
+            <input id="person-search" type="search" aria-label="姓名、缩写或拼音" placeholder="姓名 / 缩写 / 拼音" autocomplete="off" />
+          </div>
+        </details>
         <button class="secondary-button history-button" id="undo-button" type="button" disabled aria-label="撤回" title="撤回（Ctrl+Z 或 ⌘Z）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
@@ -75,6 +74,7 @@
       <section class="panel" id="table-view" aria-label="排班总表">
         <header class="panel-header">
           <p id="table-filter-state">拖动姓名换班</p>
+          <button class="secondary-button" id="table-extra-columns" type="button" aria-controls="schedule-table" aria-expanded="false">显示夜班和拓展</button>
         </header>
         <div class="table-scroll">
           <table id="schedule-table">
@@ -88,11 +88,6 @@
         <header class="panel-header heatmap-header">
           <div class="heatmap-meta">
             <p id="heatmap-swap-status">点格换班</p>
-            <div class="streak-legend" aria-label="连续工作提示">
-              <span><i class="streak-six"></i>连上6天</span>
-              <span><i class="streak-over"></i>连上&gt;6天</span>
-              <span><i class="quota-week"></i>周班数异常</span>
-            </div>
           </div>
           <div class="heatmap-actions">
             <div class="campus-switch" role="group" aria-label="热力图院区显示">
@@ -170,6 +165,6 @@
     <script src="./assets/schedule-api.js?v=15"></script>
     <script src="./assets/comments.js?v=2"></script>
     <script src="./assets/rules.js?v=3"></script>
-    <script type="module" src="./assets/app.js?v=160"></script>
+    <script type="module" src="./assets/app.js?v=161"></script>
   </body>
 </html>
