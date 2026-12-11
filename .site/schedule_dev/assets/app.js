@@ -456,7 +456,7 @@ function renderTable(dateKeys = null) {
   const dropWarningDates = occupiedDropDates(tableMoveSource);
   if (!partial) {
     const weekGaps = dates.slice(0, -1).filter(dateKey => dateLabel(dateKey).date.getDay() === 0).length;
-    table.style.setProperty("--schedule-rows", dates.length + weekGaps + 1);
+    table.style.setProperty("--schedule-rows", dates.length + weekGaps + 2);
   }
   for (const { pane, body, rows } of panes) {
     const campus = pane.dataset.schedulePane;
@@ -467,14 +467,21 @@ function renderTable(dateKeys = null) {
     if (!isDates && !isEast && tableCampus === "all") paneColumns = [...paneColumns, [extraColumnsToggleId, ""]];
     if (!partial) {
       pane.style.setProperty("--schedule-columns", paneColumns.length || 1);
+      if (!isDates) {
+        pane.style.gridTemplateColumns = paneColumns.map(([id]) => (
+          id === extraColumnsToggleId ? "22px" : "minmax(88px, max-content)"
+        )).join(" ") || "minmax(88px, max-content)";
+      }
       const header = isDates ? '<th class="date-head" scope="col">日期</th>' : paneColumns.map(([id, label]) => {
         if (id === extraColumnsToggleId) {
-          return `<th scope="col" class="extra-toggle-head"><button type="button" class="extra-columns-toggle" aria-expanded="${showExtraColumns}" title="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}">${showExtraColumns ? "收起" : "展开"}</button></th>`;
+          return `<th scope="col" class="extra-toggle-head"><button type="button" class="extra-columns-toggle" aria-expanded="${showExtraColumns}" aria-label="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}">${showExtraColumns ? "‹" : "›"}</button></th>`;
         }
-        const shared = !campusOfColumn(id);
-        return `<th scope="col" class="${isEast ? "east-head" : shared ? "shared-head" : "west-head"}">${label.replace(/（[东西]区）$/, "")}</th>`;
+        return `<th scope="col" class="${isEast ? "east-head" : "west-head"}">${label.replace(/（[东西]区）$/, "")}</th>`;
       }).join("");
-      pane.querySelector("thead").innerHTML = `<tr>${header}</tr>`;
+      const campusTitle = isDates
+        ? '<th class="date-head campus-title" scope="col"></th>'
+        : `<th class="campus-title ${isEast ? "east-title" : "west-title"}" scope="colgroup"><span>${isEast ? "东区" : "西区"}</span></th>`;
+      pane.querySelector("thead").innerHTML = `<tr class="campus-title-row">${campusTitle}</tr><tr>${header}</tr>`;
     }
     const renderedRows = [];
     for (const [index, dateKey] of dates.entries()) {
@@ -484,7 +491,7 @@ function renderTable(dateKeys = null) {
       const weekEnd = date.getDay() === 0 && index < dates.length - 1;
       const cells = paneColumns.map(([id]) => {
         if (id === extraColumnsToggleId) {
-          return `<td class="extra-toggle-cell"><button type="button" class="extra-columns-toggle" aria-expanded="${showExtraColumns}" aria-label="${showExtraColumns ? "收起门诊、管理、年假、拓展列" : "展开门诊、管理、年假、拓展列"}">${showExtraColumns ? "‹" : "›"}</button></td>`;
+          return `<td class="extra-toggle-cell" title="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}"></td>`;
         }
         const isCoordination = id === coordinationColumnId;
         const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
@@ -513,33 +520,7 @@ function renderTable(dateKeys = null) {
     }
     if (!partial) body.innerHTML = renderedRows.join("");
   }
-  updateTableCampusHead();
   updateTableStatus(conflictKeys);
-}
-
-function updateTableCampusHead() {
-  const scroll = document.querySelector("#table-view .table-scroll");
-  const table = document.querySelector("#schedule-table");
-  const bounds = scroll.getBoundingClientRect();
-  const frozenWidth = table.querySelector('[data-schedule-pane="dates"]').offsetWidth;
-  document.querySelectorAll("[data-jump-campus]").forEach((button) => {
-    const campus = button.dataset.jumpCampus;
-    const pane = table.querySelector(`[data-schedule-pane="${campus}"]`);
-    const band = document.querySelector(`[data-campus-band="${campus}"]`);
-    button.hidden = pane.hidden;
-    if (band) band.hidden = pane.hidden;
-    if (pane.hidden) return;
-    const area = pane.getBoundingClientRect();
-    const left = Math.max(frozenWidth, area.left - bounds.left);
-    const right = Math.min(scroll.clientWidth, area.right - bounds.left);
-    const center = (left + right) / 2;
-    const inset = button.offsetWidth / 2 + 5;
-    button.style.left = `${Math.max(frozenWidth + inset, Math.min(scroll.clientWidth - inset, center))}px`;
-    if (band) {
-      band.style.left = `${Math.max(0, area.left - bounds.left)}px`;
-      band.style.width = `${Math.max(0, area.width)}px`;
-    }
-  });
 }
 
 function updateTableStatus(conflictKeys = getWhiteShiftConflictKeys()) {
@@ -3638,8 +3619,6 @@ document.querySelector("#person-search").addEventListener("input", (event) => {
 });
 const scheduleTable = document.querySelector("#schedule-table");
 const tableScroll = document.querySelector("#table-view .table-scroll");
-tableScroll?.addEventListener("scroll", updateTableCampusHead, { passive: true });
-if (tableScroll && typeof ResizeObserver === "function") new ResizeObserver(updateTableCampusHead).observe(tableScroll);
 document.querySelectorAll("[data-table-campus]").forEach((button) => {
   button.addEventListener("click", () => {
     tableCampus = button.dataset.tableCampus;
@@ -3653,12 +3632,12 @@ document.querySelectorAll("[data-table-campus]").forEach((button) => {
     renderTable();
   });
 });
-document.querySelectorAll("[data-jump-campus]").forEach((button) => {
-  button.addEventListener("click", () => {
-    const pane = scheduleTable.querySelector(`[data-schedule-pane="${button.dataset.jumpCampus}"]`);
-    const frozenWidth = scheduleTable.querySelector('[data-schedule-pane="dates"]').offsetWidth;
-    tableScroll.scrollLeft += pane.getBoundingClientRect().left - tableScroll.getBoundingClientRect().left - frozenWidth;
-  });
+scheduleTable.addEventListener("click", (event) => {
+  const title = event.target.closest(".campus-title.west-title, .campus-title.east-title");
+  if (!title || !tableScroll) return;
+  const pane = title.closest("[data-schedule-pane]");
+  const frozenWidth = scheduleTable.querySelector('[data-schedule-pane="dates"]').offsetWidth;
+  tableScroll.scrollLeft += pane.getBoundingClientRect().left - tableScroll.getBoundingClientRect().left - frozenWidth;
 });
 scheduleTable.addEventListener("click", (event) => {
   if (!event.target.closest(".extra-columns-toggle, .extra-toggle-cell, .extra-toggle-head")) return;
