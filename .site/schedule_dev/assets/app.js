@@ -223,12 +223,13 @@ const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
 const workloadChartSeries = [
   ["xray", "X线", "rgba(242, 194, 0, 0.92)", (columnId) => columnId.startsWith("xray-")],
   ["ct", "CT/MRI", "rgba(15, 66, 148, 0.82)", (columnId) => columnId.startsWith("ct-")],
-  ["us-room-1", "超声一号屋", "rgba(34, 160, 120, 0.75)", (columnId) => columnId === "us-room-1" || columnId === "us-room-1-east"],
-  ["us-room-2", "超声二号屋", "rgba(215, 175, 0, 0.78)", (columnId) => columnId === "us-room-2"],
-  ["us-room-2-east", "超声2号屋（东区）", "rgba(179, 125, 33, 0.88)", (columnId) => columnId === "us-room-2-east"],
-  ["us-room-3", "超声三号屋", "rgba(0, 144, 242, 0.78)", (columnId) => columnId === "us-room-3"],
-  ["us-room-4", "超声四号屋", "rgba(221, 40, 122, 0.7)", (columnId) => columnId === "us-room-4" || columnId === "us-echo-east"],
+  ["us-abdomen", "腹超", "rgba(34, 160, 120, 0.80)", (columnId) => ["us-room-1", "us-room-2", "us-room-3", "us-room-1-east", "us-room-2-east"].includes(columnId)],
+  ["us-echo", "心超", "rgba(221, 40, 122, 0.78)", (columnId) => columnId === "us-room-4" || columnId === "us-echo-east"],
   ["us-coordination", "超声统筹", "rgba(124, 92, 191, 0.82)", (columnId) => columnId === "us-coordination-teaching" || columnId === "us-new-coordination" || columnId === "us-coordination-east"],
+];
+const campusChartSeries = [
+  ["west", "西区", "rgba(0, 144, 242, 0.78)"],
+  ["east", "东区", "rgba(34, 160, 120, 0.82)"],
 ];
 function migrateEastColumns(scheduleData, campuses) {
   if (!campuses || !Object.keys(campuses).length) return scheduleData;
@@ -268,6 +269,7 @@ const PERSON_PINYIN = {"丛":"cong","于":"yu","亦":"yi","付":"fu","伊":"yi",
 let heatmapChart = null;
 let roomChart = null;
 let weekendStatsChart = null;
+let campusStatsChart = null;
 let showShiftLabels = false;
 let extraTableColumnsExpanded = false;
 let tableCampus = "all";
@@ -558,8 +560,7 @@ function queueTableChartRefresh() {
     window.setTimeout(() => {
       tableChartRefreshPending = false;
       renderHeatmap();
-      renderRoomChart();
-      renderWeekendStatsChart();
+      refreshLiveCharts();
     }, 0);
   });
 }
@@ -1308,8 +1309,7 @@ function applyHeatmapAnnotation(person, dateKey) {
     annotationStatus = "正在自动同步…";
     renderTable();
     renderHeatmap();
-    renderRoomChart();
-    renderWeekendStatsChart();
+    refreshLiveCharts();
     commitUndo(undoSnapshot);
     queueAnnotationSave();
     if (changed) queueSilentScheduleSave();
@@ -1351,8 +1351,7 @@ function applyHeatmapAnnotation(person, dateKey) {
     annotationStatus = `${heatmapSwapStatus}，正在自动同步…`;
     renderTable();
     renderHeatmap();
-    renderRoomChart();
-    renderWeekendStatsChart();
+    refreshLiveCharts();
     commitUndo(undoSnapshot);
     queueAnnotationSave();
     if (result.changed) queueSilentScheduleSave();
@@ -1373,8 +1372,7 @@ function applyHeatmapAnnotation(person, dateKey) {
   annotationStatus = heatmapSwapStatus;
   renderTable();
   renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
+  refreshLiveCharts();
   commitUndo(undoSnapshot);
   queueAnnotationSave();
   updateAnnotationToolbar();
@@ -1572,8 +1570,7 @@ function swapHeatmapAssignments(target) {
   heatmapSwapSource = null;
   renderTable();
   renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
+  refreshLiveCharts();
   commitUndo(undoSnapshot);
   queueSilentScheduleSave("换班已完成，正在自动同步…");
   queueAnnotationSave();
@@ -2716,6 +2713,7 @@ function roomCountsByPerson() {
 function refreshLiveCharts() {
   renderRoomChart();
   renderWeekendStatsChart();
+  renderCampusStatsChart();
 }
 
 function statsTooltipTitle(x, names) {
@@ -2812,10 +2810,6 @@ function personWorksOnScheduleDay(person, dateKey) {
 function weekendStatsByPerson() {
   const dates = Object.keys(schedule).sort();
   const saturdays = dates.filter((dateKey) => new Date(`${dateKey}T00:00:00`).getDay() === 6);
-  const weekendNights = dates.filter((dateKey) => {
-    const day = new Date(`${dateKey}T00:00:00`).getDay();
-    return day === 0 || day === 6;
-  });
   return new Map(people.map((person) => {
     const doubleWeekends = saturdays.filter((saturday) => {
       const sunday = new Date(`${saturday}T00:00:00`);
@@ -2828,11 +2822,7 @@ function weekendStatsByPerson() {
       return personWorksOnScheduleDay(person, saturday)
         && personWorksOnScheduleDay(person, sundayKey);
     }).length;
-    const weekendNightCount = weekendNights.filter((dateKey) => {
-      const shifts = shiftsFor(person, dateKey);
-      return shifts.includes("night") || shifts.includes("outpatient-night");
-    }).length;
-    return [person, { doubleWeekends, weekendNights: weekendNightCount }];
+    return [person, { doubleWeekends }];
   }));
 }
 
@@ -2850,11 +2840,6 @@ function renderWeekendStatsChart() {
       name: "双周末",
       color: "rgba(0, 144, 242, 0.82)",
       data: people.map((person) => counts.get(person).doubleWeekends),
-    },
-    {
-      name: "周末夜班",
-      color: "rgba(15, 66, 148, 0.88)",
-      data: people.map((person) => counts.get(person).weekendNights),
     },
   ];
   if (weekendStatsChart && weekendStatsChart.series.length === seriesData.length
@@ -2926,6 +2911,111 @@ function renderWeekendStatsChart() {
       },
     },
     series: seriesData,
+  });
+}
+
+function campusCountsByPerson() {
+  const counts = new Map(people.map((person) => [person, { west: 0, east: 0 }]));
+  Object.values(schedule).forEach((day) => {
+    const westPeople = new Set();
+    const eastPeople = new Set();
+    Object.entries(day || {}).forEach(([columnId, names]) => {
+      if (!Array.isArray(names)) return;
+      const campus = campusOfColumn(columnId);
+      if (campus === "west") names.forEach((person) => westPeople.add(person));
+      else if (campus === "east") names.forEach((person) => eastPeople.add(person));
+    });
+    westPeople.forEach((person) => {
+      const entry = counts.get(person);
+      if (entry) entry.west += 1;
+    });
+    eastPeople.forEach((person) => {
+      const entry = counts.get(person);
+      if (entry) entry.east += 1;
+    });
+  });
+  return counts;
+}
+
+function renderCampusStatsChart() {
+  const host = document.querySelector("#campus-chart");
+  if (!host || !window.Highcharts) return;
+  const counts = campusCountsByPerson();
+  const groupBoundaries = people
+    .map((person, index) => (index > 0 && groupByPerson.get(person) !== groupByPerson.get(people[index - 1])
+      ? index - 0.5
+      : null))
+    .filter((value) => value !== null);
+  if (campusStatsChart && campusStatsChart.series.length === campusChartSeries.length) {
+    campusChartSeries.forEach(([seriesId], index) => {
+      campusStatsChart.series[index].setData(people.map((person) => counts.get(person)[seriesId]), false);
+    });
+    campusStatsChart.redraw();
+    return;
+  }
+  if (campusStatsChart) {
+    campusStatsChart.destroy();
+    campusStatsChart = null;
+  }
+  campusStatsChart = window.Highcharts.chart(host, {
+    chart: { type: "column", backgroundColor: "transparent", spacing: [12, 8, 4, 8] },
+    title: { text: undefined },
+    accessibility: { enabled: false },
+    credits: { enabled: false },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "11px", fontWeight: "700" } },
+    xAxis: {
+      categories: people,
+      labels: { rotation: -60, style: { fontSize: "10px", color: "#26384f" } },
+      lineColor: "#dce4ed",
+      tickLength: 0,
+      plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
+    },
+    yAxis: {
+      min: 0,
+      allowDecimals: false,
+      title: { text: "天数", style: { fontSize: "11px", color: "#667085" } },
+      gridLineColor: "#eef2f7",
+      stackLabels: { enabled: true, style: { fontSize: "10px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
+    },
+    tooltip: {
+      shared: false,
+      formatter() {
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        const total = Number.isFinite(this.total) ? `（合计：${this.total}天）` : "";
+        return `${statsTooltipTitle(this.x, people)}<br>${dot} ${this.series.name}：<b>${this.y}天</b>${total}`;
+      },
+    },
+    plotOptions: {
+      column: {
+        stacking: "normal",
+        borderWidth: 0,
+        maxPointWidth: 26,
+        animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
+        dataLabels: {
+          enabled: true,
+          style: { fontSize: "10px", fontWeight: "700", textOutline: "none" },
+          formatter() {
+            return this.y ? this.y : null;
+          },
+        },
+      },
+    },
+    series: campusChartSeries.map(([seriesId, name, color]) => ({
+      name,
+      color,
+      data: people.map((person) => counts.get(person)[seriesId]),
+    })),
   });
 }
 
@@ -3265,8 +3355,7 @@ function finishHistoryChange(result, notice) {
   annotationStatus = text;
   renderTable();
   renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
+  refreshLiveCharts();
   updateAnnotationToolbar();
   updateUndoButtons();
   if (!result.applied) return;
@@ -3745,8 +3834,7 @@ async function loadVersion(versionId, preloaded = null, options = {}) {
   const renderCharts = () => {
     if (revision !== versionLoadRevision) return;
     renderHeatmap();
-    renderRoomChart();
-    renderWeekendStatsChart();
+    refreshLiveCharts();
     chartsRendered = true;
     window.dispatchEvent(new Event("schedule-table-ready"));
     if (!options.skipPersist) persistDevCache(true);
@@ -3821,8 +3909,7 @@ async function syncLiveCollab() {
     }
     renderTable();
     renderHeatmap();
-    renderRoomChart();
-    renderWeekendStatsChart();
+    refreshLiveCharts();
     persistDevCache();
     if (keptLocal && canEdit) queueSilentScheduleSave("正在合并其他人的修改…");
   } catch {

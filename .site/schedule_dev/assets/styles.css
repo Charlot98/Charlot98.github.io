@@ -151,6 +151,8 @@ tbody td.coordination-capacity-conflict.is-drop-eligible { background: #ffe3e3; 
 
 .room-chart-scroll { overflow-x: auto; padding: 8px 6px 12px; background: #fff; }
 #room-chart { min-width: 1400px; height: 360px; }
+.campus-chart-scroll { overflow-x: auto; padding: 8px 6px 12px; background: #fff; }
+#campus-chart { min-width: 1400px; height: 360px; }
 .weekend-stats-scroll { overflow-x: auto; padding: 8px 6px 12px; background: #fff; }
 #weekend-stats-chart { min-width: 1280px; height: 360px; }
 

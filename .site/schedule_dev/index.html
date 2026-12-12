@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=75" />
+    <link rel="stylesheet" href="./assets/styles.css?v=76" />
   </head>
   <body>
     <p class="schedule-background-title">影像科室排班（测试用）</p>
@@ -130,10 +130,10 @@
         </div>
       </section>
 
-      <section class="panel" id="weekend-stats-view" aria-label="双周末与周末夜班统计">
+      <section class="panel" id="weekend-stats-view" aria-label="双周末次数统计">
         <header class="panel-header">
           <div>
-            <h2>双周末 / 周末夜班次数</h2>
+            <h2>双周末次数统计</h2>
           </div>
         </header>
         <div class="weekend-stats-scroll">
@@ -152,6 +152,17 @@
         </div>
       </section>
 
+      <section class="panel" id="campus-chart-view" aria-label="东区、西区上班次数统计">
+        <header class="panel-header">
+          <div>
+            <h2>东区 / 西区上班次数</h2>
+          </div>
+        </header>
+        <div class="campus-chart-scroll">
+          <div id="campus-chart"></div>
+        </div>
+      </section>
+
     </main>
     <div class="loading-screen" id="loading-screen" aria-live="polite">正在载入排班数据…</div>
     <div class="recycle-overlay" id="recycle-overlay" hidden>
@@ -167,6 +178,6 @@
     <script defer src="./assets/schedule-api.js?v=18"></script>
     <script defer src="./assets/comments.js?v=5"></script>
     <script defer src="./assets/rules.js?v=5"></script>
-    <script type="module" src="./assets/app.js?v=178"></script>
+    <script type="module" src="./assets/app.js?v=179"></script>
   </body>
 </html>
