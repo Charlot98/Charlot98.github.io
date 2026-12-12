@@ -3672,10 +3672,16 @@ document.querySelectorAll("[data-table-campus]").forEach((button) => {
 });
 scheduleTable.addEventListener("click", (event) => {
   const title = event.target.closest(".campus-title.west-title, .campus-title.east-title");
-  if (!title || !tableScroll) return;
-  const pane = title.closest("[data-schedule-pane]");
+  const columnHead = title ? null : event.target.closest("th.west-head, th.east-head");
+  const target = title ? title.closest("[data-schedule-pane]") : columnHead;
+  if (!target || !tableScroll) return;
   const frozenWidth = scheduleTable.querySelector('[data-schedule-pane="dates"]').offsetWidth;
-  tableScroll.scrollLeft += pane.getBoundingClientRect().left - tableScroll.getBoundingClientRect().left - frozenWidth;
+  const nextLeft = Math.max(0, tableScroll.scrollLeft + target.getBoundingClientRect().left - tableScroll.getBoundingClientRect().left - frozenWidth);
+  if (typeof tableScroll.scrollTo === "function") {
+    tableScroll.scrollTo({ left: nextLeft, behavior: "smooth" });
+  } else {
+    tableScroll.scrollLeft = nextLeft;
+  }
 });
 scheduleTable.addEventListener("click", (event) => {
   if (!event.target.closest(".extra-columns-toggle, .extra-toggle-cell, .extra-toggle-head")) return;
