@@ -485,8 +485,8 @@ function renderTable(dateKeys = null) {
       pane.style.setProperty("--schedule-columns", paneColumns.length || 1);
       if (!isDates) {
         pane.style.gridTemplateColumns = paneColumns.map(([id]) => (
-          id === extraColumnsToggleId ? "22px" : "minmax(88px, max-content)"
-        )).join(" ") || "minmax(88px, max-content)";
+          id === extraColumnsToggleId ? "18px" : "minmax(70px, max-content)"
+        )).join(" ") || "minmax(70px, max-content)";
       }
       const header = isDates ? '<th class="date-head" scope="col">日期</th>' : paneColumns.map(([id, label]) => {
         if (id === extraColumnsToggleId) {
@@ -1849,9 +1849,9 @@ function renderHeatmap() {
   const availableWidth = scroll?.clientWidth
     || document.querySelector("#heatmap-view").clientWidth
     || document.querySelector(".app-shell").clientWidth;
-  const chartHorizontalMargins = 86 + 16;
-  const fittedCellSize = Math.floor((availableWidth - chartHorizontalMargins - 12) / Math.max(axisCategories.length, 1));
-  const heatmapCellSize = Math.max(16, fittedCellSize);
+  const chartHorizontalMargins = 70 + 13;
+  const fittedCellSize = Math.floor((availableWidth - chartHorizontalMargins - 10) / Math.max(axisCategories.length, 1));
+  const heatmapCellSize = Math.max(14, fittedCellSize);
   const groupGap = 0.45;
   const visibleBoundaries = groups.slice(0, -1).reduce((acc, [, names]) => {
     acc.push((acc.length ? acc[acc.length - 1] : 0) + names.length);
@@ -1959,7 +1959,7 @@ function renderHeatmap() {
       },
     };
   }));
-  const chartHeight = 48 + 28 + (yPositions.at(-1) + 1.1) * heatmapCellSize;
+  const chartHeight = 38 + 22 + (yPositions.at(-1) + 1.1) * heatmapCellSize;
   const chartWidth = chartHorizontalMargins + axisCategories.length * heatmapCellSize;
   const nextLayoutKey = JSON.stringify([heatmapDates, visiblePeople, heatmapCellSize]);
   container.style.height = `${chartHeight}px`;
@@ -1980,13 +1980,13 @@ function renderHeatmap() {
   const frozenXAxis = document.createElement("div");
   frozenXAxis.className = "heatmap-frozen-x";
   frozenXAxis.innerHTML = axisCategories.map((label, index) => label
-    ? `<span data-axis-x="${index}" style="left:${86 + (index + 0.5) * heatmapCellSize}px">${label}</span>`
+    ? `<span data-axis-x="${index}" style="left:${70 + (index + 0.5) * heatmapCellSize}px">${label}</span>`
     : "").join("");
   const frozenYAxis = document.createElement("div");
   frozenYAxis.className = "heatmap-frozen-y";
   const yAxisRange = yPositions.at(-1) + 1.1;
   frozenYAxis.innerHTML = yPositions.map((position, index) => (
-    `<span style="top:${48 + ((position + 0.55) / yAxisRange) * (chartHeight - 48 - 28)}px">${visiblePeople[index]}</span>`
+    `<span style="top:${38 + ((position + 0.55) / yAxisRange) * (chartHeight - 38 - 22)}px">${visiblePeople[index]}</span>`
   )).join("");
   refreshLiveCharts();
   stage.append(chartHost, frozenXAxis, frozenYAxis);
@@ -1999,10 +1999,10 @@ function renderHeatmap() {
       backgroundColor: "transparent",
       animation: false,
       spacing: [0, 0, 0, 0],
-      marginTop: 48,
-      marginRight: 16,
-      marginBottom: 28,
-      marginLeft: 86,
+      marginTop: 38,
+      marginRight: 13,
+      marginBottom: 22,
+      marginLeft: 70,
       alignTicks: false,
       events: {
         render() { alignHeatmapDateLabels(this, frozenXAxis); },
@@ -2057,9 +2057,9 @@ function renderHeatmap() {
       formatter() { return manualTooltipHTML((this.point || this).custom); },
       backgroundColor: "rgba(255, 255, 255, 0.98)",
       borderColor: "#b8c8da",
-      borderRadius: 8,
+      borderRadius: 6,
       shadow: true,
-      style: { color: "#26384f", fontSize: "12px" },
+      style: { color: "#26384f", fontSize: "10px" },
     },
     plotOptions: {
       series: {
@@ -2094,7 +2094,7 @@ function renderHeatmap() {
         overflow: "allow",
         allowOverlap: true,
         formatter() { return this.point.options.custom?.marker || ""; },
-        style: { color: "#27364a", fontSize: "11px", fontWeight: "700", textOutline: "none" },
+        style: { color: "#27364a", fontSize: "9px", fontWeight: "700", textOutline: "none" },
       },
     }],
   });
@@ -2746,14 +2746,14 @@ function renderRoomChart() {
     roomChart = null;
   }
   roomChart = window.Highcharts.chart(host, {
-    chart: { type: "column", backgroundColor: "transparent", spacing: [12, 8, 4, 8] },
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
     title: { text: undefined },
     accessibility: { enabled: false },
     credits: { enabled: false },
-    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "11px", fontWeight: "700" } },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
     xAxis: {
       categories: people,
-      labels: { rotation: -60, style: { fontSize: "10px", color: "#26384f" } },
+      labels: { rotation: -60, style: { fontSize: "9px", color: "#26384f" } },
       lineColor: "#dce4ed",
       tickLength: 0,
       plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
@@ -2761,12 +2761,13 @@ function renderRoomChart() {
     yAxis: {
       min: 0,
       allowDecimals: false,
-      title: { text: "天数", style: { fontSize: "11px", color: "#667085" } },
+      title: { text: "天数", style: { fontSize: "9.5px", color: "#667085" } },
       gridLineColor: "#eef2f7",
-      stackLabels: { enabled: true, style: { fontSize: "10px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
+      stackLabels: { enabled: true, style: { fontSize: "9px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
     },
     tooltip: {
       shared: false,
+      style: { fontSize: "10px" },
       formatter() {
         const dot = `<span style="color:${this.series.color}">●</span>`;
         const total = Number.isFinite(this.total) ? `（合计：${this.total}天）` : "";
@@ -2777,7 +2778,7 @@ function renderRoomChart() {
       column: {
         stacking: "normal",
         borderWidth: 0,
-        maxPointWidth: 26,
+        maxPointWidth: 21,
         animation: false,
         stickyTracking: false,
         states: {
@@ -2792,7 +2793,7 @@ function renderRoomChart() {
         },
         dataLabels: {
           enabled: true,
-          style: { fontSize: "10px", fontWeight: "700", textOutline: "none" },
+          style: { fontSize: "9px", fontWeight: "700", textOutline: "none" },
           formatter() {
             return this.y ? this.y : null;
           },
@@ -2859,14 +2860,14 @@ function renderWeekendStatsChart() {
     weekendStatsChart = null;
   }
   weekendStatsChart = window.Highcharts.chart(host, {
-    chart: { type: "column", backgroundColor: "transparent", spacing: [12, 8, 4, 8] },
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
     title: { text: undefined },
     accessibility: { enabled: false },
     credits: { enabled: false },
-    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "11px", fontWeight: "700" } },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
     xAxis: {
       categories: people,
-      labels: { rotation: -60, style: { fontSize: "10px", color: "#26384f" } },
+      labels: { rotation: -60, style: { fontSize: "9px", color: "#26384f" } },
       lineColor: "#dce4ed",
       tickLength: 0,
       plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
@@ -2874,15 +2875,16 @@ function renderWeekendStatsChart() {
     yAxis: {
       min: 0,
       allowDecimals: false,
-      title: { text: "次数", style: { fontSize: "11px", color: "#667085" } },
+      title: { text: "次数", style: { fontSize: "9.5px", color: "#667085" } },
       gridLineColor: "#eef2f7",
       stackLabels: {
         enabled: true,
-        style: { fontSize: "9px", fontWeight: "700", color: "#344054", textOutline: "none" },
+        style: { fontSize: "8.5px", fontWeight: "700", color: "#344054", textOutline: "none" },
       },
     },
     tooltip: {
       shared: false,
+      style: { fontSize: "10px" },
       formatter() {
         const dot = `<span style="color:${this.series.color}">●</span>`;
         return `${statsTooltipTitle(this.x, people)}<br>${dot} ${this.series.name}：<b>${this.y}次</b>`;
@@ -2892,7 +2894,7 @@ function renderWeekendStatsChart() {
       column: {
         stacking: "normal",
         borderWidth: 0,
-        maxPointWidth: 18,
+        maxPointWidth: 15,
         animation: false,
         stickyTracking: false,
         states: {
@@ -2907,7 +2909,7 @@ function renderWeekendStatsChart() {
         },
         dataLabels: {
           enabled: true,
-          style: { fontSize: "9px", fontWeight: "700", textOutline: "none", color: "#ffffff" },
+          style: { fontSize: "8.5px", fontWeight: "700", textOutline: "none", color: "#ffffff" },
           formatter() {
             return this.y ? this.y : null;
           },
@@ -2962,14 +2964,14 @@ function renderCampusStatsChart() {
     campusStatsChart = null;
   }
   campusStatsChart = window.Highcharts.chart(host, {
-    chart: { type: "column", backgroundColor: "transparent", spacing: [12, 8, 4, 8] },
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
     title: { text: undefined },
     accessibility: { enabled: false },
     credits: { enabled: false },
-    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "11px", fontWeight: "700" } },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
     xAxis: {
       categories: people,
-      labels: { rotation: -60, style: { fontSize: "10px", color: "#26384f" } },
+      labels: { rotation: -60, style: { fontSize: "9px", color: "#26384f" } },
       lineColor: "#dce4ed",
       tickLength: 0,
       plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
@@ -2977,12 +2979,13 @@ function renderCampusStatsChart() {
     yAxis: {
       min: 0,
       allowDecimals: false,
-      title: { text: "天数", style: { fontSize: "11px", color: "#667085" } },
+      title: { text: "天数", style: { fontSize: "9.5px", color: "#667085" } },
       gridLineColor: "#eef2f7",
-      stackLabels: { enabled: true, style: { fontSize: "10px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
+      stackLabels: { enabled: true, style: { fontSize: "9px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
     },
     tooltip: {
       shared: false,
+      style: { fontSize: "10px" },
       formatter() {
         const dot = `<span style="color:${this.series.color}">●</span>`;
         const total = Number.isFinite(this.total) ? `（合计：${this.total}天）` : "";
@@ -2993,7 +2996,7 @@ function renderCampusStatsChart() {
       column: {
         stacking: "normal",
         borderWidth: 0,
-        maxPointWidth: 26,
+        maxPointWidth: 21,
         animation: false,
         stickyTracking: false,
         states: {
@@ -3008,7 +3011,7 @@ function renderCampusStatsChart() {
         },
         dataLabels: {
           enabled: true,
-          style: { fontSize: "10px", fontWeight: "700", textOutline: "none" },
+          style: { fontSize: "9px", fontWeight: "700", textOutline: "none" },
           formatter() {
             return this.y ? this.y : null;
           },
@@ -4531,4 +4534,179 @@ window.addEventListener("keydown", (event) => {
   const button = document.querySelector(undo ? "#undo-button" : "#redo-button");
   if (button && !button.disabled) button.click();
 }, true);
+
+function initOuterScrollbars() {
+  if (typeof document.createElement !== "function" || typeof window.addEventListener !== "function") return;
+  const scrollContainers = document.querySelectorAll(".table-scroll, .heatmap-scroll, .weekend-stats-scroll, .room-chart-scroll, .campus-chart-scroll");
+  const syncAll = [];
+
+  const attachNativeScrollTint = (target, classTarget = target) => {
+    if (!target || typeof target.addEventListener !== "function") return;
+    let timer = 0;
+    target.addEventListener("scroll", () => {
+      classTarget.classList?.add("is-scrolling");
+      clearTimeout(timer);
+      timer = setTimeout(() => classTarget.classList?.remove("is-scrolling"), 700);
+    }, { passive: true });
+  };
+  if (document.documentElement) attachNativeScrollTint(window, document.documentElement);
+  document.querySelectorAll(".comment-list, .rules-content, .rules-tabs, #recycle-list").forEach((el) => attachNativeScrollTint(el));
+
+  scrollContainers.forEach((scrollEl) => {
+    const panel = scrollEl.closest?.(".panel");
+    if (!panel || panel.dataset.outerScrollbarBound) return;
+    panel.dataset.outerScrollbarBound = "1";
+
+    const vTrack = document.createElement("div");
+    vTrack.className = "outer-scrollbar is-vertical";
+    vTrack.setAttribute("aria-hidden", "true");
+    vTrack.hidden = true;
+    const vThumb = document.createElement("div");
+    vThumb.className = "outer-scrollbar-thumb";
+    vTrack.append(vThumb);
+
+    const hTrack = document.createElement("div");
+    hTrack.className = "outer-scrollbar is-horizontal";
+    hTrack.setAttribute("aria-hidden", "true");
+    hTrack.hidden = true;
+    const hThumb = document.createElement("div");
+    hThumb.className = "outer-scrollbar-thumb";
+    hTrack.append(hThumb);
+
+    panel.append(vTrack, hTrack);
+
+    let rafId = 0;
+    let lastTop = scrollEl.scrollTop;
+    let lastLeft = scrollEl.scrollLeft;
+    let vScrollTimer = 0;
+    let hScrollTimer = 0;
+
+    const sync = () => {
+      rafId = 0;
+      const clientH = scrollEl.clientHeight;
+      const scrollH = scrollEl.scrollHeight;
+      const maxY = scrollH - clientH;
+      if (maxY > 1 && clientH > 0) {
+        vTrack.hidden = false;
+        vTrack.style.top = `${scrollEl.offsetTop}px`;
+        vTrack.style.height = `${clientH}px`;
+        const pad = 4;
+        const availH = Math.max(24, clientH - pad);
+        const thumbH = Math.max(24, Math.min(availH, Math.round((clientH / scrollH) * availH)));
+        const top = 2 + Math.round((scrollEl.scrollTop / maxY) * Math.max(0, availH - thumbH));
+        vThumb.style.height = `${thumbH}px`;
+        vThumb.style.top = `${top}px`;
+      } else {
+        vTrack.hidden = true;
+      }
+
+      const clientW = scrollEl.clientWidth;
+      const scrollW = scrollEl.scrollWidth;
+      const maxX = scrollW - clientW;
+      if (maxX > 1 && clientW > 0) {
+        hTrack.hidden = false;
+        hTrack.style.left = `${scrollEl.offsetLeft}px`;
+        hTrack.style.width = `${clientW}px`;
+        const pad = 4;
+        const availW = Math.max(28, clientW - pad);
+        const thumbW = Math.max(28, Math.min(availW, Math.round((clientW / scrollW) * availW)));
+        const left = 2 + Math.round((scrollEl.scrollLeft / maxX) * Math.max(0, availW - thumbW));
+        hThumb.style.width = `${thumbW}px`;
+        hThumb.style.left = `${left}px`;
+      } else {
+        hTrack.hidden = true;
+      }
+    };
+
+    const scheduleSync = () => {
+      if (rafId) return;
+      rafId = typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(sync)
+        : setTimeout(sync, 16);
+    };
+    syncAll.push(scheduleSync);
+
+    scrollEl.addEventListener("scroll", () => {
+      const top = scrollEl.scrollTop;
+      const left = scrollEl.scrollLeft;
+      if (top !== lastTop) {
+        lastTop = top;
+        vTrack.classList.add("is-scrolling");
+        clearTimeout(vScrollTimer);
+        vScrollTimer = setTimeout(() => vTrack.classList.remove("is-scrolling"), 700);
+      }
+      if (left !== lastLeft) {
+        lastLeft = left;
+        hTrack.classList.add("is-scrolling");
+        clearTimeout(hScrollTimer);
+        hScrollTimer = setTimeout(() => hTrack.classList.remove("is-scrolling"), 700);
+      }
+      scheduleSync();
+    }, { passive: true });
+
+    const bindDrag = (track, thumb, vertical) => {
+      thumb.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        thumb.setPointerCapture?.(event.pointerId);
+        track.classList.add("is-dragging");
+        const startCoord = vertical ? event.clientY : event.clientX;
+        const startScroll = vertical ? scrollEl.scrollTop : scrollEl.scrollLeft;
+        const trackLen = Math.max(1, (vertical ? track.clientHeight : track.clientWidth) - 4);
+        const thumbLen = vertical ? thumb.offsetHeight : thumb.offsetWidth;
+        const travel = Math.max(1, trackLen - thumbLen);
+        const maxScroll = vertical
+          ? Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight)
+          : Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+
+        const onMove = (moveEvent) => {
+          const delta = (vertical ? moveEvent.clientY : moveEvent.clientX) - startCoord;
+          const next = Math.max(0, Math.min(maxScroll, startScroll + (delta / travel) * maxScroll));
+          if (vertical) scrollEl.scrollTop = next;
+          else scrollEl.scrollLeft = next;
+        };
+        const onUp = (upEvent) => {
+          track.classList.remove("is-dragging");
+          thumb.releasePointerCapture?.(upEvent.pointerId);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      });
+
+      track.addEventListener("pointerdown", (event) => {
+        if (event.target === thumb) return;
+        event.preventDefault();
+        const rect = track.getBoundingClientRect();
+        const thumbLen = vertical ? thumb.offsetHeight : thumb.offsetWidth;
+        const trackLen = Math.max(1, (vertical ? rect.height : rect.width) - 4);
+        const travel = Math.max(1, trackLen - thumbLen);
+        const clickPos = (vertical ? event.clientY - rect.top : event.clientX - rect.left) - 2 - thumbLen / 2;
+        const ratio = Math.max(0, Math.min(1, clickPos / travel));
+        if (vertical) scrollEl.scrollTop = ratio * Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+        else scrollEl.scrollLeft = ratio * Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+      });
+    };
+
+    bindDrag(vTrack, vThumb, true);
+    bindDrag(hTrack, hThumb, false);
+
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(scheduleSync);
+      ro.observe(scrollEl);
+      if (scrollEl.firstElementChild) ro.observe(scrollEl.firstElementChild);
+    }
+    if (typeof MutationObserver === "function") {
+      const mo = new MutationObserver(scheduleSync);
+      mo.observe(scrollEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "data-campus"] });
+    }
+    scheduleSync();
+  });
+
+  window.addEventListener("resize", () => syncAll.forEach((fn) => fn()));
+}
+initOuterScrollbars();
 init();
