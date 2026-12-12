@@ -754,11 +754,11 @@ body.rules-open { overflow: hidden; }
   background: rgba(11, 36, 64, 0.24);
 }
 .outer-scrollbar:hover .outer-scrollbar-thumb {
-  background: rgba(2, 119, 255, 0.72);
+  background: rgba(23, 102, 170, 0.72);
 }
 .outer-scrollbar .outer-scrollbar-thumb:hover,
 .outer-scrollbar.is-dragging .outer-scrollbar-thumb {
-  background: var(--logo-blue);
+  background: var(--blue);
 }
 @media (max-width: 780px) {
   .outer-scrollbar.is-vertical { right: -9px; width: 7px; }
@@ -820,5 +820,5 @@ html::-webkit-scrollbar-thumb:active,
 .rules-tabs::-webkit-scrollbar-thumb:active,
 #recycle-list::-webkit-scrollbar-thumb:hover,
 #recycle-list::-webkit-scrollbar-thumb:active {
-  background: var(--logo-blue);
+  background: var(--blue);
 }
