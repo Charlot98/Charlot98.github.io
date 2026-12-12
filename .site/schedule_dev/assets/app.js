@@ -2741,11 +2741,11 @@ function renderRoomChart() {
       stackLabels: { enabled: true, style: { fontSize: "10px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
     },
     tooltip: {
-      shared: true,
+      shared: false,
       formatter() {
-        const rows = this.points.map((point) => `${point.series.name}：${point.y}天`).join("<br>");
-        const total = this.points.reduce((sum, point) => sum + point.y, 0);
-        return `${statsTooltipTitle(this.x, people)}<br>${rows}<br>合计：${total}天`;
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        const total = Number.isFinite(this.total) ? `（合计：${this.total}天）` : "";
+        return `${statsTooltipTitle(this.x, people)}<br>${dot} ${this.series.name}：<b>${this.y}天</b>${total}`;
       },
     },
     plotOptions: {
@@ -2754,6 +2754,17 @@ function renderRoomChart() {
         borderWidth: 0,
         maxPointWidth: 26,
         animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
         dataLabels: {
           enabled: true,
           style: { fontSize: "10px", fontWeight: "700", textOutline: "none" },
@@ -2859,10 +2870,10 @@ function renderWeekendStatsChart() {
       },
     },
     tooltip: {
-      shared: true,
+      shared: false,
       formatter() {
-        const rows = this.points.map((point) => `${point.series.name}：${point.y}次`).join("<br>");
-        return `${statsTooltipTitle(this.x, people)}<br>${rows}`;
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        return `${statsTooltipTitle(this.x, people)}<br>${dot} ${this.series.name}：<b>${this.y}次</b>`;
       },
     },
     plotOptions: {
@@ -2871,6 +2882,17 @@ function renderWeekendStatsChart() {
         borderWidth: 0,
         maxPointWidth: 18,
         animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
         dataLabels: {
           enabled: true,
           style: { fontSize: "9px", fontWeight: "700", textOutline: "none", color: "#ffffff" },
