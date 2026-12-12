@@ -625,7 +625,7 @@ body.rules-open { overflow: hidden; }
 #schedule-table .west-head, #schedule-table .east-head { cursor: pointer; }
 #schedule-table .west-head:hover, #schedule-table .east-head:hover,
 #schedule-table .west-title:hover, #schedule-table .east-title:hover { filter: brightness(1.07); }
-.campus-tables .campus-title { grid-column: 1 / -1; padding: 4px 12px; text-align: left; font-size: 12px; font-weight: 750; line-height: 1.4; cursor: pointer; }
+.campus-tables .campus-title { grid-column: 1 / -1; padding: 4px 12px; text-align: center; font-size: 12px; font-weight: 750; line-height: 1.4; cursor: pointer; }
 .campus-tables .date-head.campus-title { cursor: default; }
 .campus-tables .campus-title span { position: sticky; left: 116px; }
 .campus-tables .campus-title-row th { white-space: nowrap; }
