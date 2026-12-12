@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=73" />
+    <link rel="stylesheet" href="./assets/styles.css?v=74" />
   </head>
   <body>
     <p class="schedule-background-title">影像科室排班（测试用）</p>
@@ -46,6 +46,7 @@
           <span>排班版本</span>
           <select id="version-select" aria-label="选择排班版本"></select>
         </label>
+        <button class="secondary-button" id="rename-version-button" type="button" hidden>重命名</button>
         <button class="secondary-button" id="delete-version-button" type="button" hidden>删除此版本</button>
         <button class="secondary-button" id="recycle-bin-button" type="button" hidden>回收站</button>
         <label class="search-field search-inline">
@@ -55,7 +56,7 @@
         <button class="secondary-button history-button" id="undo-button" type="button" disabled aria-label="撤回" title="撤回（Ctrl+Z 或 ⌘Z）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button class="secondary-button history-button" id="redo-button" type="button" disabled aria-label="恢复" title="恢复（Ctrl+Shift+Z、⌘Shift+Z 或 Ctrl+Y）">
+        <button class="secondary-button history-button" id="redo-button" type="button" disabled aria-label="恢复" title="恢复（Ctrl+Y、⌘Y、Ctrl+Shift+Z 或 ⌘Shift+Z）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button class="secondary-button save-button" id="save-version-button" type="button">保存为新版本</button>
@@ -167,9 +168,9 @@
     <script defer src="./assets/heatmap.js"></script>
     <script defer src="./assets/supabase-config.js"></script>
     <script defer src="./assets/dialogs.js?v=1"></script>
-    <script defer src="./assets/schedule-api.js?v=17"></script>
+    <script defer src="./assets/schedule-api.js?v=18"></script>
     <script defer src="./assets/comments.js?v=5"></script>
     <script defer src="./assets/rules.js?v=5"></script>
-    <script type="module" src="./assets/app.js?v=175"></script>
+    <script type="module" src="./assets/app.js?v=176"></script>
   </body>
 </html>

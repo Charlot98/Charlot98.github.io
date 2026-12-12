@@ -61,11 +61,11 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(27px, 3vw, 39px); letter-sp
 .period-nav-button:disabled { cursor: not-allowed; opacity: .35; }
 .period-nav-button.is-create { border-color: var(--blue); background: var(--blue-soft); font-size: 16px; }
 
-.toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 20px rgb(16 51 94 / 5%); }
+.toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 20px rgb(16 51 94 / 5%); }
 .search-field, .version-field { display: grid; gap: 5px; }
 .search-field span, .version-field span { color: var(--muted); font-size: 11px; font-weight: 700; }
 .search-field input, .version-field select { height: 35px; padding: 0 11px; border: 1px solid #cbd8e7; border-radius: 7px; background: #fff; color: var(--ink); outline: 0; }
-.search-field input { width: 260px; }
+.search-field input { width: 245px; }
 .search-inline { position: relative; display: flex; align-items: center; }
 .search-inline .search-icon { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
 .search-inline input { padding-left: 32px; font-size: 13px; }
@@ -82,9 +82,8 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(27px, 3vw, 39px); letter-sp
 .version-field select { min-width: 116px; }
 .search-field input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgb(23 102 170 / 12%); }
 .version-field select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgb(23 102 170 / 12%); }
-.secondary-button { height: 35px; padding: 0 13px; border: 1px solid #8ca9c4; border-radius: 7px; background: #fff; color: var(--navy); font-size: 12px; font-weight: 750; }
+.secondary-button { height: 35px; padding: 0 11px; border: 1px solid #8ca9c4; border-radius: 7px; background: #fff; color: var(--navy); font-size: 12px; font-weight: 750; }
 .secondary-button:hover { background: var(--blue-soft); border-color: var(--blue); }
-#dev-draft-link:not([hidden]) { display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap; }
 .secondary-button:disabled { cursor: not-allowed; opacity: .46; filter: grayscale(.25); }
 .secondary-button:disabled:hover { background: inherit; border-color: inherit; }
 .save-button { border-color: var(--navy); background: var(--navy); color: #fff; }

@@ -332,6 +332,7 @@ function updateAccessModeUI() {
     button.disabled = !canEdit;
   });
   const isAdmin = canEdit && account === "admin";
+  document.querySelector("#rename-version-button").hidden = !isAdmin;
   document.querySelector("#delete-version-button").hidden = !isAdmin;
   document.querySelector("#recycle-bin-button").hidden = !isAdmin;
   updateUndoButtons();
@@ -3867,6 +3868,55 @@ async function openRecycleBin() {
   if (!overlay.hidden) renderRecycleList(items || []);
 }
 
+document.querySelector("#rename-version-button").addEventListener("click", async () => {
+  const button = document.querySelector("#rename-version-button");
+  if (globalThis.ScheduleApi?.currentAccount?.() !== "admin" || !currentVersion?.id) {
+    tableStatus = "请先使用 admin 账号登录";
+    renderTable();
+    return;
+  }
+  const entered = await window.ScheduleDialog.ask({
+    title: "修改版本名称",
+    value: currentVersion.label || "",
+    accept: "保存",
+  });
+  if (entered === null) return;
+  const label = entered.trim();
+  if (!label || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) {
+    tableStatus = "版本名称需为 1 至 60 个字符";
+    renderTable();
+    return;
+  }
+  if (label === currentVersion.label) return;
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = "保存中…";
+  try {
+    const result = await ScheduleApi.renameVersion(currentVersion.id, label);
+    const updated = result?.version;
+    const nextLabel = updated?.label || label;
+    currentVersion.label = nextLabel;
+    if (updated?.revision !== undefined) currentVersion.revision = Number(updated.revision);
+    if (currentVersion.payload) currentVersion.payload.label = nextLabel;
+    const item = versions.find((entry) => entry.id === currentVersion.id);
+    if (item) {
+      item.label = nextLabel;
+      if (updated?.revision !== undefined) item.revision = Number(updated.revision);
+      if (item.payload) item.payload.label = nextLabel;
+    }
+    renderVersionOptions(currentVersion.id);
+    if (updated?.revision !== undefined) rememberCollabBase(Number(updated.revision), syncedAnnotationAt);
+    tableStatus = `已重命名为「${nextLabel}」`;
+    renderTable();
+  } catch (error) {
+    tableStatus = error.message || "修改版本名称失败";
+    renderTable();
+  } finally {
+    button.disabled = false;
+    button.textContent = originalText;
+  }
+});
+
 document.querySelector("#delete-version-button").addEventListener("click", async (event) => {
   event.stopPropagation();
   const button = event.currentTarget;
@@ -4023,22 +4073,27 @@ document.querySelector("#undo-button").addEventListener("click", undoScheduleEdi
 document.querySelector("#redo-button").addEventListener("click", redoScheduleEdit);
 window.addEventListener("keydown", (event) => {
   const meta = event.metaKey || event.ctrlKey;
-  const key = event.key.toLowerCase();
-  if (meta && !event.altKey && key === "k") {
+  const key = String(event.key || "").toLowerCase();
+  const code = event.code || "";
+  if (meta && !event.altKey && (key === "k" || code === "KeyK")) {
     event.preventDefault();
     const input = document.querySelector("#person-search");
     input.focus();
     input.select();
     return;
   }
-  const typing = event.target.closest("input, textarea, select, [contenteditable='true']");
+  const target = event.target instanceof Element ? event.target : null;
+  const typing = target?.closest("input:not([type='button']):not([type='submit']):not([type='checkbox']):not([type='radio']), textarea, [contenteditable='true']");
   if (typing) return;
+  if (document.querySelector("dialog[open], .rules-overlay:not([hidden]), .schedule-auth-overlay")) return;
   if (!meta || event.altKey) return;
-  const undo = key === "z" && !event.shiftKey;
-  const redo = (key === "z" && event.shiftKey) || key === "y";
+  const isZ = key === "z" || code === "KeyZ";
+  const isY = key === "y" || code === "KeyY";
+  const undo = isZ && !event.shiftKey;
+  const redo = (isZ && event.shiftKey) || (isY && !event.shiftKey);
   if (!undo && !redo) return;
   event.preventDefault();
-  if (undo) undoScheduleEdit();
-  else redoScheduleEdit();
-});
+  const button = document.querySelector(undo ? "#undo-button" : "#redo-button");
+  if (button && !button.disabled) button.click();
+}, true);
 init();
