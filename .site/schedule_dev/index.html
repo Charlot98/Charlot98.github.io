@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=74" />
+    <link rel="stylesheet" href="./assets/styles.css?v=75" />
   </head>
   <body>
     <p class="schedule-background-title">影像科室排班（测试用）</p>
@@ -102,9 +102,6 @@
               <button type="button" data-heatmap-campus="west" aria-pressed="false">西区</button>
               <button type="button" data-heatmap-campus="east" aria-pressed="false">东区</button>
             </div>
-            <div class="annotation-buttons" role="group" aria-label="热力图操作">
-              <button class="shift-label-toggle" id="shift-label-toggle" type="button" aria-pressed="false">显示标签</button>
-            </div>
           </div>
         </header>
         <div class="annotation-toolbar" aria-label="热力图标注工具">
@@ -126,6 +123,7 @@
             <button type="button" class="annotation-yellow" data-annotation="management">管理</button>
             <button type="button" class="annotation-blank" data-annotation="blank">空白</button>
           </div>
+          <button class="shift-label-toggle" id="shift-label-toggle" type="button" aria-pressed="false">显示标签</button>
         </div>
         <div class="heatmap-scroll">
           <div id="heatmap"></div>
