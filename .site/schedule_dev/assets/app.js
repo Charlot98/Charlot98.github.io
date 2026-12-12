@@ -171,7 +171,7 @@ const assistantDailyCaps = {
   "us-coordination-east": 1,
 };
 const dailyCaps2027 = {
-  "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
+  "ct-scan": 2, "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
   "us-room-1": 3, "us-room-3": 3,
 };
 
@@ -180,7 +180,7 @@ function isRules2027Period(periodKey = currentPeriodKey) {
 }
 
 function coordinationCapacity(dateKey) {
-  if (isRules2027Period()) return 3;
+  if (isRules2027Period()) return 6;
   const weekday = new Date(`${dateKey}T00:00:00`).getDay();
   return weekday === 0 || weekday === 6 ? 6 : 5;
 }
