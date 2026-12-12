@@ -214,7 +214,6 @@ body.is-guest .person-chip { cursor: default !important; user-select: text; }
 .highcharts-scrolling-parent { scrollbar-gutter: stable both-edges; }
 .highcharts-scrolling { overscroll-behavior: contain; }
 .no-results { padding: 34px; color: var(--muted); text-align: center; }
-body.is-hydrating .app-shell { pointer-events: none; }
 .loading-screen { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; background: var(--canvas); color: var(--navy); font-size: 14px; font-weight: 750; }
 .loading-screen.is-hidden { display: none; }
 .loading-screen .login-gate { display: grid; gap: 14px; justify-items: center; }
