@@ -462,14 +462,15 @@ function renderTable(dateKeys = null) {
     rows.size === dates.length && dates.every(dateKey => rows.has(dateKey)));
   const changedDates = new Set(dateKeys || []);
   if (partial) {
-    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drag-source, .is-reorder-before, .is-reorder-after').forEach(node => {
-      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drag-source', 'is-reorder-before', 'is-reorder-after');
+    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drag-source, .is-reorder-before, .is-reorder-after, .is-row-unmovable').forEach(node => {
+      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drag-source', 'is-reorder-before', 'is-reorder-after', 'is-row-unmovable');
     });
   }
   const conflictKeys = getWhiteShiftConflictKeys();
   const showExtraColumns = extraTableColumnsVisible();
   const tableColumns = scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (showExtraColumns || !collapsibleTableColumns.has(id)));
   const dropWarningDates = occupiedDropDates(tableMoveSource);
+  const unmovableDates = tableMoveSource ? unmovableDropDates(tableMoveSource, tableColumns) : new Set();
   if (!partial) {
     const weekGaps = dates.slice(0, -1).filter(dateKey => dateLabel(dateKey).date.getDay() === 0).length;
     table.style.setProperty("--schedule-rows", dates.length + weekGaps + 2);
@@ -530,7 +531,7 @@ function renderTable(dateKeys = null) {
         rows.get(dateKey).innerHTML = rowContent;
         continue;
       }
-      const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""}">${rowContent}</tr>`;
+      const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""} ${unmovableDates.has(dateKey) ? "is-row-unmovable" : ""}">${rowContent}</tr>`;
       renderedRows.push(row);
       if (weekEnd) renderedRows.push(`<tr class="week-gap" aria-hidden="true"><td colspan="${paneColumns.length || 1}"></td></tr>`);
     }
@@ -701,11 +702,33 @@ function occupiedDropDates(source) {
   ))).map(([dateKey]) => dateKey));
 }
 
+function unmovableDropDates(source, visibleColumns = null) {
+  if (!source) return new Set();
+  const occupied = occupiedDropDates(source);
+  const cols = visibleColumns || scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (extraTableColumnsVisible() || !collapsibleTableColumns.has(id)));
+  const blocked = new Set(occupied);
+  Object.keys(schedule).forEach((dateKey) => {
+    if (dateKey === source.dateKey) return;
+    const mark = parsePreference(preferences[`${source.person}::${dateKey}`]).content;
+    if (["rest", "annual-leave", "expansion"].includes(mark)) {
+      blocked.add(dateKey);
+      return;
+    }
+    const anyEligible = cols.some(([id]) => id !== extraColumnsToggleId && canMoveAssignment(source, dateKey, id));
+    if (!anyEligible) blocked.add(dateKey);
+  });
+  return blocked;
+}
+
 function updateDropHighlights(activeCell = null) {
   if (dropHighlightSource !== tableMoveSource) {
     dropHighlightSource = tableMoveSource;
     dropHighlightCells = [];
     const dropWarningDates = occupiedDropDates(tableMoveSource);
+    const unmovableDates = unmovableDropDates(tableMoveSource);
+    document.querySelectorAll("#schedule-table tbody tr[data-date]").forEach((row) => {
+      row.classList.toggle("is-row-unmovable", unmovableDates.has(row.dataset.date));
+    });
     document.querySelectorAll("#schedule-table tbody td").forEach((cell) => {
       const eligible = Boolean(tableMoveSource && canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column));
       cell.classList.toggle("is-drop-eligible", eligible);
