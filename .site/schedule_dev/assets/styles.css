@@ -84,6 +84,7 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(27px, 3vw, 39px); letter-sp
 .version-field select:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgb(23 102 170 / 12%); }
 .secondary-button { height: 35px; padding: 0 13px; border: 1px solid #8ca9c4; border-radius: 7px; background: #fff; color: var(--navy); font-size: 12px; font-weight: 750; }
 .secondary-button:hover { background: var(--blue-soft); border-color: var(--blue); }
+#dev-draft-link:not([hidden]) { display: inline-flex; align-items: center; text-decoration: none; white-space: nowrap; }
 .secondary-button:disabled { cursor: not-allowed; opacity: .46; filter: grayscale(.25); }
 .secondary-button:disabled:hover { background: inherit; border-color: inherit; }
 .save-button { border-color: var(--navy); background: var(--navy); color: #fff; }

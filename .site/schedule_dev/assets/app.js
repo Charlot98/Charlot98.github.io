@@ -47,7 +47,8 @@ function tableColumnHeaderFill(columnId) {
 function tableColumnLabel(columnId, label) {
   const campus = campusOfColumn(columnId);
   if (!campus) return label;
-  return `${label.replace(/（[东西]区）$/, "")}（${campus === "east" ? "东区" : "西区"}）`;
+  const roomLabel = devDraftPreview && devDraftRoomLabels[columnId];
+  return `${roomLabel || label.replace(/（[东西]区）$/, "")}（${campus === "east" ? "东区" : "西区"}）`;
 }
 /** 旧版「同列+院区标记」→ 东区独立列 */
 const legacyEastColumnMap = {
@@ -170,15 +171,20 @@ const assistantDailyCaps = {
   "xray-shooting-east": 2,
   "us-coordination-east": 1,
 };
+const devDraftDailyCaps = {
+  "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
+  "us-room-1": 3, "us-room-3": 3,
+};
 
 function coordinationCapacity(dateKey) {
+  if (devDraftPreview) return 3;
   const weekday = new Date(`${dateKey}T00:00:00`).getDay();
   return weekday === 0 || weekday === 6 ? 6 : 5;
 }
 
 function overCapacityColumns(dateKey) {
   const day = schedule[dateKey] || {};
-  const columns = Object.entries(assistantDailyCaps)
+  const columns = Object.entries(devDraftPreview ? devDraftDailyCaps : assistantDailyCaps)
     .filter(([columnId, cap]) => (day[columnId] || []).length > cap)
     .map(([columnId]) => columnId);
   const coordinationCount = new Set([...(day['us-coordination-teaching'] || []), ...(day['us-new-coordination'] || [])]).size;
@@ -282,6 +288,13 @@ let versionLoadRevision = 0;
 let heatmapLayoutKey = "";
 let isAuthenticated = false;
 let canEdit = false;
+let devDraftPreview = false;
+const devDraftPeriod = "2027-01-04_2027-02-07";
+const devDraftToken = "jan-2027-ai-3";
+const devDraftRoomLabels = {
+  "us-room-1": "腹超1号屋", "us-room-2": "腹超2号屋", "us-room-3": "腹超3号屋",
+  "us-room-4": "心超4号屋", "us-room-1-east": "腹超1号屋", "us-room-2-east": "腹超2号屋",
+};
 let ultrasoundSupervisionEnabled = false;
 let supervisionWarnings = [];
 const annotationsByPeriod = new Map();
@@ -307,7 +320,8 @@ function updateAccessModeUI() {
   const badge = document.querySelector("#access-mode-badge");
   const accessButton = document.querySelector("#access-mode-button");
   const account = isAuthenticated ? (globalThis.ScheduleApi?.currentAccount?.() || "") : "";
-  badge.textContent = canEdit ? (account ? `账号 ${account}` : "管理账号") : isAuthenticated ? "游客账号 · 只读" : "未登录";
+  badge.textContent = devDraftPreview && isAuthenticated ? "AI预测 · 只读"
+    : canEdit ? (account ? `账号 ${account}` : "管理账号") : isAuthenticated ? "游客账号 · 只读" : "未登录";
   badge.classList.toggle("is-editor", canEdit);
   accessButton.textContent = isAuthenticated ? "退出登录" : "登录";
   const saveButton = document.querySelector("#save-version-button");
@@ -338,7 +352,7 @@ function updateAccessModeUI() {
 
 function applyScheduleSession(session) {
   isAuthenticated = session?.authenticated === true;
-  canEdit = isAuthenticated && session.canEdit !== false;
+  canEdit = isAuthenticated && session.canEdit !== false && !devDraftPreview;
   annotationMode = "";
   updateAccessModeUI();
   updateAnnotationToolbar();
@@ -1773,10 +1787,13 @@ function alignHeatmapDateLabels(chart, axis) {
 // 白班不足但本周未标普休的日子都已上班时，视为标注造成的正常少排。
 function getQuotaWeekIssues(currentDates) {
   const issues = new Map();
+  const quotas = devDraftPreview
+    ? Object.fromEntries(people.map(person => [person, { white: person === "张博闻" ? 4 : 5 }]))
+    : weeklyQuotas;
   for (let start = 0; start < currentDates.length; start += 7) {
     const weekDates = currentDates.slice(start, start + 7);
-    Object.entries(weeklyQuotas).forEach(([person, quota]) => {
-      if (!people.includes(person) || quotaExceptionKeys.has(`${person}::${weekDates[0]}`)) return;
+    Object.entries(quotas).forEach(([person, quota]) => {
+      if (!people.includes(person) || (!devDraftPreview && quotaExceptionKeys.has(`${person}::${weekDates[0]}`))) return;
       let white = 0;
       let available = 0;
       weekDates.forEach((dateKey) => {
@@ -1898,7 +1915,7 @@ function renderHeatmap() {
       parsed.content === "rest" && !restHonored && { level: "danger", text: "普休未满足" },
       ...overCapacityShifts.map((columnId) => ({
         level: "danger",
-        text: `${columnId === coordinationColumnId ? "超声统筹" : shiftLabels[columnId] || columnId}超过${columnId === coordinationColumnId ? coordinationCapacity(dateKey) : assistantDailyCaps[columnId]}人`,
+        text: `${columnId === coordinationColumnId ? "超声统筹" : shiftLabels[columnId] || columnId}超过${columnId === coordinationColumnId ? coordinationCapacity(dateKey) : (devDraftPreview ? devDraftDailyCaps : assistantDailyCaps)[columnId]}人`,
       })),
       streak && {
         level: streak.level === "streak-over" ? "danger" : "warn",
@@ -2935,6 +2952,20 @@ function updatePeriodNav(periodKey = currentPeriodKey) {
   const index = keys.indexOf(periodKey);
   const previous = document.querySelector("#previous-period-button");
   const next = document.querySelector("#next-period-button");
+  const draftLink = document.querySelector("#dev-draft-link");
+  if (draftLink) {
+    draftLink.hidden = !isAuthenticated || periodKey !== devDraftPeriod;
+    if (devDraftPreview) {
+      draftLink.href = "./1/";
+      draftLink.textContent = "返回1月排班";
+      draftLink.removeAttribute("target");
+    }
+  }
+  if (devDraftPreview) {
+    if (previous) previous.disabled = true;
+    if (next) next.disabled = true;
+    return;
+  }
   const canCreateNext = canEdit && index >= 0 && index === keys.length - 1;
   if (previous) previous.disabled = index <= 0;
   if (next) {
@@ -2983,6 +3014,7 @@ function rememberPeriodInUrl(periodKey) {
 }
 
 async function switchPeriod(step) {
+  if (devDraftPreview) return;
   const keys = knownPeriodKeys();
   const target = keys[keys.indexOf(currentPeriodKey) + step];
   if (!target && step > 0 && canEdit && currentPeriodKey === keys.at(-1)) {
@@ -3356,8 +3388,10 @@ function currentPayload(versionNumber, label) {
 function renderVersionOptions(selectedId) {
   const select = document.querySelector("#version-select");
   const periodKey = versions.find((item) => item.id === selectedId)?.periodKey || currentPeriodKey;
-  const periodVersions = versions.filter((item) => !periodKey || item.periodKey === periodKey);
+  const periodVersions = devDraftPreview ? versions.filter((item) => !item.cloud)
+    : versions.filter((item) => !periodKey || item.periodKey === periodKey);
   select.replaceChildren(...periodVersions.map((item) => new Option(item.label, item.id)));
+  if (devDraftPreview) select.disabled = true;
   if (selectedId) select.value = selectedId;
   updatePeriodNav(periodKey);
 }
@@ -3459,7 +3493,7 @@ function rememberLastDevView(id, periodKey) {
 async function loadVersion(versionId, preloaded = null) {
   const revision = ++versionLoadRevision;
   const meta = versions.find((item) => item.id === versionId);
-  if (!meta) throw new Error("未找到排班版本");
+  if (!meta || (devDraftPreview && meta.cloud)) throw new Error("未找到排班版本");
   const loading = document.querySelector("#loading-screen");
   loading.textContent = `正在载入${meta.label}…`;
   const loadingTimer = window.setTimeout(() => {
@@ -3484,7 +3518,8 @@ async function loadVersion(versionId, preloaded = null) {
   const periodPreload = preloaded?.periodKey === periodKey ? preloaded : null;
   const cachedPreferences = annotationsByPeriod.get(periodKey);
   let preferenceError = false;
-  const storedPreferences = cachedPreferences
+  const storedPreferences = devDraftPreview ? Promise.resolve(payload.preferences || {})
+    : cachedPreferences
     ? Promise.resolve(cachedPreferences)
     : (async () => await periodPreload?.marks || await ScheduleApi.getAnnotations(annotationKeyFor(periodKey)))().then(result =>
         result.found ? result.annotations?.preferences || {} : payload.preferences || {}
@@ -3495,7 +3530,8 @@ async function loadVersion(versionId, preloaded = null) {
   const boundaryResult = loadPeriodBoundary(periodKey);
   const [effectiveMarks, manualMarks] = await Promise.all([
     storedPreferences,
-    fetchManualPreferences(periodKey, storedPreferences, false, periodPreload?.manual),
+    devDraftPreview ? cloneData(meta.manualPreferences || {})
+      : fetchManualPreferences(periodKey, storedPreferences, false, periodPreload?.manual),
   ]);
   if (revision !== versionLoadRevision) return;
   schedule = migrateEastColumns(cloneData(payload.schedule), payload.campuses);
@@ -3519,8 +3555,10 @@ async function loadVersion(versionId, preloaded = null) {
   updatePeriodDisplay(payload.periodKey || currentPeriodKey);
   document.querySelector("#day-count").textContent = Object.keys(schedule).length;
   renderVersionOptions(meta.id);
-  rememberPeriodInUrl(currentPeriodKey);
-  rememberLastDevView(meta.id, periodKey);
+  if (!devDraftPreview) {
+    rememberPeriodInUrl(currentPeriodKey);
+    rememberLastDevView(meta.id, periodKey);
+  }
   clearUndoHistory();
   renderTable();
   updateAnnotationToolbar();
@@ -3620,30 +3658,39 @@ async function syncLiveCollab() {
 async function init() {
   const loading = document.querySelector("#loading-screen");
   try {
+    devDraftPreview = new URLSearchParams(window.location.search).get("preview") === devDraftToken;
     clearLegacyLocalScheduleData();
     loading.textContent = "正在从云端载入排班…";
     loading.classList.remove("is-hidden");
     if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
     await signInToSchedule();
     const requestedPeriod = requestedPeriodToken();
-    const preloaded = preloadLastDevView(requestedPeriod);
+    const preloaded = devDraftPreview ? null : preloadLastDevView(requestedPeriod);
     loading.textContent = "正在从云端载入排班…";
-    const [rosterResult, cloudVersions] = await Promise.all([
+    const [rosterResult, cloudVersions, draftResult] = await Promise.all([
       ScheduleApi.getRoster(),
       fetchCloudVersions(),
+      devDraftPreview ? ScheduleApi.getDevDraft() : null,
     ]);
     applyRoster(rosterResult.roster);
-    versions = cloudVersions;
+    const draftVersion = draftResult?.version;
+    if (devDraftPreview && !draftVersion?.payload) throw new Error("1月 AI 候选排班暂不可用");
+    const draft = draftVersion ? {
+      ...makeCloudMeta(draftVersion, draftVersion.payload),
+      cloud: false,
+      manualPreferences: draftResult.manualPreferences,
+    } : null;
+    versions = draft ? [draft, ...cloudVersions] : cloudVersions;
     if (!versions.length) throw new Error("云端暂无排班版本");
     renderVersionOptions();
     document.querySelector("#people-count").textContent = people.length;
     document.querySelector("#role-count").textContent = scheduleTableColumns().length;
     const latestPeriod = knownPeriodKeys().at(-1);
-    const preferred = versions.find((item) => versionMatchesRequest(item, requestedPeriod))
+    const preferred = draft || versions.find((item) => versionMatchesRequest(item, requestedPeriod))
       || versions.find((item) => item.periodKey === latestPeriod)
       || versions[0];
     await loadVersion(preferred.id, preloaded?.id === preferred.id ? preloaded : null);
-    startCollabPolling();
+    if (!devDraftPreview) startCollabPolling();
   } catch (error) {
     loading.classList.remove("is-hidden");
     const gate = document.createElement("div");
@@ -3849,6 +3896,7 @@ async function openRecycleBin() {
 
 document.querySelector("#delete-version-button").addEventListener("click", async (event) => {
   event.stopPropagation();
+  if (devDraftPreview) return;
   const button = event.currentTarget;
   if (globalThis.ScheduleApi?.currentAccount?.() !== "admin" || !currentVersion?.id) {
     tableStatus = "请先使用 admin 账号登录";
