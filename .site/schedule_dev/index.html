@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=70" />
+    <link rel="stylesheet" href="./assets/styles.css?v=71" />
   </head>
   <body>
     <p class="schedule-background-title">影像科室排班（测试用）</p>
@@ -48,12 +48,10 @@
         </label>
         <button class="secondary-button" id="delete-version-button" type="button" hidden>删除此版本</button>
         <button class="secondary-button" id="recycle-bin-button" type="button" hidden>回收站</button>
-        <details class="search-menu" id="person-search-menu">
-          <summary class="secondary-button" aria-label="搜索人员" title="搜索人员（Ctrl/⌘ K）"><i class="search-icon" aria-hidden="true"></i></summary>
-          <div class="search-field search-popover">
-            <input id="person-search" type="search" aria-label="姓名、缩写或拼音" placeholder="姓名 / 缩写 / 拼音" autocomplete="off" />
-          </div>
-        </details>
+        <label class="search-field search-inline">
+          <i class="search-icon" aria-hidden="true"></i>
+          <input id="person-search" type="search" aria-label="搜索人员（姓名、缩写或拼音）" placeholder="姓名 / 缩写 / 拼音（Ctrl/⌘ K）" autocomplete="off" />
+        </label>
         <button class="secondary-button history-button" id="undo-button" type="button" disabled aria-label="撤回" title="撤回（Ctrl+Z 或 ⌘Z）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
@@ -172,6 +170,6 @@
     <script defer src="./assets/schedule-api.js?v=15"></script>
     <script defer src="./assets/comments.js?v=5"></script>
     <script defer src="./assets/rules.js?v=5"></script>
-    <script type="module" src="./assets/app.js?v=170"></script>
+    <script type="module" src="./assets/app.js?v=171"></script>
   </body>
 </html>

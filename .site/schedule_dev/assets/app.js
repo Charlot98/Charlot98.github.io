@@ -3638,17 +3638,6 @@ async function init() {
   }
 }
 
-const personSearchMenu = document.querySelector("#person-search-menu");
-personSearchMenu?.addEventListener("toggle", () => {
-  if (personSearchMenu.open) document.querySelector("#person-search").focus();
-});
-personSearchMenu?.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && personSearchMenu.open) {
-    event.preventDefault();
-    personSearchMenu.open = false;
-    personSearchMenu.querySelector("summary").focus();
-  }
-});
 document.querySelector("#person-search").addEventListener("input", (event) => {
   query = event.target.value.trim();
   renderTable();
@@ -3994,7 +3983,6 @@ window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   if (meta && !event.altKey && key === "k") {
     event.preventDefault();
-    if (personSearchMenu) personSearchMenu.open = true;
     const input = document.querySelector("#person-search");
     input.focus();
     input.select();

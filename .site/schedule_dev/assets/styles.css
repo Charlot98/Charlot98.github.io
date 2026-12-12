@@ -32,7 +32,7 @@ button { cursor: pointer; }
 .page-header { display: flex; justify-content: space-between; align-items: center; gap: 28px; margin-bottom: 20px; }
 h1 { margin: 0; color: var(--navy); font-size: clamp(27px, 3vw, 39px); letter-spacing: -.035em; }
 .header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
-.presence-card { display: flex; align-items: center; gap: 8px; max-width: 280px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); box-shadow: 0 6px 20px rgb(16 51 94 / 5%); }
+.presence-card { display: flex; align-items: center; gap: 8px; max-width: 280px; height: 35px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); box-shadow: 0 6px 20px rgb(16 51 94 / 5%); }
 .presence-card span { color: #5b6f84; font-size: 11px; font-weight: 800; white-space: nowrap; }
 .presence-card strong { color: var(--navy); font-size: 12px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .access-card { display: flex; align-items: center; gap: 8px; }
@@ -52,20 +52,23 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(27px, 3vw, 39px); letter-sp
 }
 .access-card span.is-editor { border-color: var(--navy); background: var(--navy); color: #fff; }
 .access-card button:hover { border-color: var(--blue); background: var(--blue-soft); }
-.period-card { display: flex; align-items: center; gap: 12px; min-width: 310px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 8px 26px rgb(16 51 94 / 8%); }
-.period-card-copy { display: grid; flex: 1; gap: 3px; text-align: center; }
-.period-card span { color: var(--muted); font-size: 11px; font-weight: 700; }
-.period-card strong { color: var(--navy); font-size: 15px; }
-.period-nav-button { display: inline-grid; width: 30px; height: 30px; flex: 0 0 30px; place-items: center; border: 1px solid var(--line); border-radius: 7px; background: #fff; color: var(--blue); font-size: 22px; line-height: 1; }
+.period-card { display: inline-flex; align-items: center; gap: 6px; height: 35px; padding: 0 4px; border: 1px solid #8ca9c4; border-radius: 7px; background: #fff; }
+.period-card-copy { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px; padding: 0 6px; white-space: nowrap; }
+.period-card span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.period-card strong { color: var(--navy); font-size: 13px; font-weight: 750; }
+.period-nav-button { display: inline-grid; width: 25px; height: 25px; flex: 0 0 25px; place-items: center; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--blue); font-size: 17px; line-height: 1; }
 .period-nav-button:hover:not(:disabled) { border-color: var(--blue); background: var(--blue-soft); }
 .period-nav-button:disabled { cursor: not-allowed; opacity: .35; }
-.period-nav-button.is-create { border-color: var(--blue); background: var(--blue-soft); font-size: 20px; }
+.period-nav-button.is-create { border-color: var(--blue); background: var(--blue-soft); font-size: 16px; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); box-shadow: 0 6px 20px rgb(16 51 94 / 5%); }
 .search-field, .version-field { display: grid; gap: 5px; }
 .search-field span, .version-field span { color: var(--muted); font-size: 11px; font-weight: 700; }
 .search-field input, .version-field select { height: 35px; padding: 0 11px; border: 1px solid #cbd8e7; border-radius: 7px; background: #fff; color: var(--ink); outline: 0; }
-.search-field input { width: 210px; }
+.search-field input { width: 260px; }
+.search-inline { position: relative; display: flex; align-items: center; }
+.search-inline .search-icon { position: absolute; left: 11px; color: var(--muted); pointer-events: none; }
+.search-inline input { padding-left: 32px; font-size: 13px; }
 .search-field kbd {
   margin-left: 4px;
   padding: 1px 5px;
@@ -661,7 +664,6 @@ body.rules-open { overflow: hidden; }
 .campus-switch button[aria-pressed="true"] { background: var(--navy); color: #fff; }
 
 .page-header:has(> .header-actions:only-child) { justify-content: flex-end; }
-.search-menu { position: relative; flex: none; }
 .table-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; }
 .calendar-dialog-overlay, .schedule-auth-overlay, .rules-overlay, .schedule-modal::backdrop {
   background: rgba(11, 36, 64, 0.42);
@@ -692,12 +694,5 @@ body.rules-open { overflow: hidden; }
   .app-shell { padding-top: 50px; }
 }
 @media print { .schedule-background-title { display: none; } }
-.search-menu summary { display: grid; width: 35px; height: 35px; place-items: center; padding: 0; list-style: none; cursor: pointer; }
-.search-menu summary::-webkit-details-marker { display: none; }
-.search-menu summary:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .search-icon { display: block; position: relative; width: 13px; height: 13px; border: 2px solid currentColor; border-radius: 50%; }
 .search-icon::after { content: ""; position: absolute; width: 7px; height: 2px; left: 8px; top: 9px; background: currentColor; transform: rotate(45deg); }
-.search-popover { position: absolute; z-index: 9; top: calc(100% + 5px); left: 0; padding: 7px; border: 1px solid var(--line); border-radius: 8px; background: #fff; box-shadow: 0 4px 12px rgb(15 45 80 / 12%); }
-@media (max-width: 640px) {
-  .search-popover { position: static; width: min(225px, calc(100vw - 55px)); margin-top: 4px; }
-}
