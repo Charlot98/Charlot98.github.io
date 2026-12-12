@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=76" />
+    <link rel="stylesheet" href="./assets/styles.css?v=77" />
   </head>
   <body>
     <p class="schedule-background-title">影像科室排班（测试用）</p>
@@ -109,7 +109,6 @@
             <span id="annotation-status" aria-live="polite"></span>
           </div>
           <div class="annotation-buttons" id="annotation-buttons">
-            <button type="button" class="annotation-blue" data-annotation="night">夜班</button>
             <button type="button" class="annotation-blue" data-annotation="xray">X线</button>
             <button type="button" class="annotation-blue" data-annotation="us">超声</button>
             <button type="button" class="annotation-blue" data-annotation="ct">CT/MRI</button>
@@ -119,11 +118,9 @@
             <button type="button" class="annotation-yellow" data-annotation="annual-leave">年假</button>
             <button type="button" data-annotation="rest">普休</button>
             <button type="button" class="annotation-yellow" data-annotation="expansion">拓展</button>
-            <button type="button" data-annotation="no-night">不夜</button>
             <button type="button" class="annotation-yellow" data-annotation="management">管理</button>
             <button type="button" class="annotation-blank" data-annotation="blank">空白</button>
           </div>
-          <button class="shift-label-toggle" id="shift-label-toggle" type="button" aria-pressed="false">显示标签</button>
         </div>
         <div class="heatmap-scroll">
           <div id="heatmap"></div>
@@ -178,6 +175,6 @@
     <script defer src="./assets/schedule-api.js?v=18"></script>
     <script defer src="./assets/comments.js?v=5"></script>
     <script defer src="./assets/rules.js?v=5"></script>
-    <script type="module" src="./assets/app.js?v=179"></script>
+    <script type="module" src="./assets/app.js?v=180"></script>
   </body>
 </html>

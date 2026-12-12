@@ -132,7 +132,7 @@ const fixedAnnotationDisplay = {
   management: { marker: "管", category: "other", label: "管理" },
   outpatient: { marker: "门", category: "other", label: "门诊白班" },
   "outpatient+night": { marker: "门夜", category: "outpatient-double", label: "门诊白班＋门诊夜班" },
-  day: { marker: "班", category: "day", label: "固定出勤" },
+  day: { marker: "班", category: "none", label: "固定出勤" },
 };
 
 function fixedAnnotationsForDates(dateKeys) {
@@ -270,7 +270,6 @@ let heatmapChart = null;
 let roomChart = null;
 let weekendStatsChart = null;
 let campusStatsChart = null;
-let showShiftLabels = false;
 let extraTableColumnsExpanded = false;
 let tableCampus = "all";
 const collapsibleTableColumns = new Set(["outpatient", "management", "annual-leave", "expansion"]);
@@ -1737,12 +1736,10 @@ function mainHeatmapCategory(preference, shifts) {
     || shifts.includes("outpatient") || parsed.content === "outpatient" || parsed.content === "outpatient-follow"
     || shifts.includes("outpatient-night") || parsed.content === "outpatient-night";
   if (shifts.includes("management") || parsed.content === "management") return "other";
-  if (showsYellow && !(modality && showShiftLabels)) return "other";
-  if (showShiftLabels && modality) return modality;
-  if (!showShiftLabels && hasNight) return "night";
-  if (parsed.content === "no-night") return shifts.length ? "day" : "none";
-  if (parsed.content === "rest") return shifts.length ? "day" : "rest";
-  if (parsed.tone === "day" || parsed.tone === "night" || shifts.length) return "day";
+  if (showsYellow && !modality) return "other";
+  if (modality) return modality;
+  if (hasNight) return "night";
+  if (parsed.content === "rest") return "rest";
   return "none";
 }
 
@@ -1760,10 +1757,7 @@ function mainHeatmapMarker(person, preference, shifts, restHonored, dateKey) {
   if (parsed.content === "management" || shifts.includes("management")) return "管";
   if (parsed.content === "outpatient" || shifts.includes("outpatient")) return "门";
   if (parsed.content === "rest") return restHonored ? "休" : "待";
-  if (parsed.content === "no-night" && (!showShiftLabels || !shifts.length)) return "白";
-  if (!showShiftLabels) {
-    return manualNight ? "夜" : "";
-  }
+  if (parsed.content === "no-night" && !shifts.length) return "白";
   if (parsed.content === "xray" || dominantModality(shifts) === "xray") return "X";
   if (parsed.content === "ct" || dominantModality(shifts) === "ct") return "CT";
   if (parsed.content === "us" || dominantModality(shifts) === "us") return "US";
@@ -1867,7 +1861,6 @@ function renderHeatmap() {
   ));
   const personByY = new Map(yPositions.map((position, index) => [position, visiblePeople[index]]));
   const colors = {
-    day: "rgba(0, 144, 242, 0.56)",
     night: "rgba(15, 66, 148, 0.88)",
     other: "rgba(215, 175, 0, 0.50)",
     "outpatient-double": "rgba(215, 175, 0, 0.85)",
@@ -4452,12 +4445,6 @@ document.querySelector("#version-select").addEventListener("change", async (even
   } catch (error) {
     document.querySelector("#loading-screen").textContent = error.message;
   }
-});
-document.querySelector("#shift-label-toggle").addEventListener("click", (event) => {
-  showShiftLabels = !showShiftLabels;
-  event.currentTarget.setAttribute("aria-pressed", String(showShiftLabels));
-  event.currentTarget.textContent = showShiftLabels ? "隐藏标签" : "显示标签";
-  renderHeatmap();
 });
 document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
   button.addEventListener("click", () => setHeatmapCampus(button.dataset.heatmapCampus));
