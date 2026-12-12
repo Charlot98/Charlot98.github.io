@@ -15,7 +15,7 @@
     <title>科室排班总览（东西区测试）</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=77" />
+    <link rel="stylesheet" href="./assets/styles.css?v=78" />
   </head>
   <body>
     <p class="schedule-background-title">影像科室排班（测试用）</p>
@@ -93,8 +93,17 @@
 
       <section class="panel" id="heatmap-view" aria-label="人员排班热力图">
         <header class="panel-header heatmap-header">
-          <div class="heatmap-meta">
-            <p id="heatmap-swap-status" aria-live="polite"></p>
+          <div class="annotation-buttons" id="annotation-buttons" aria-label="热力图标注工具">
+            <button type="button" class="annotation-blue" data-annotation="xray">X线</button>
+            <button type="button" class="annotation-blue" data-annotation="us">超声</button>
+            <button type="button" class="annotation-blue" data-annotation="ct">CT/MRI</button>
+            <button type="button" class="annotation-yellow" data-annotation="outpatient">门诊</button>
+            <button type="button" class="annotation-yellow" data-annotation="outpatient-follow">跟诊</button>
+            <button type="button" class="annotation-yellow" data-annotation="annual-leave">年假</button>
+            <button type="button" data-annotation="rest">普休</button>
+            <button type="button" class="annotation-yellow" data-annotation="expansion">拓展</button>
+            <button type="button" class="annotation-yellow" data-annotation="management">管理</button>
+            <button type="button" class="annotation-blank" data-annotation="blank">删除排班</button>
           </div>
           <div class="heatmap-actions">
             <div class="campus-switch" role="group" aria-label="热力图院区显示">
@@ -104,23 +113,9 @@
             </div>
           </div>
         </header>
-        <div class="annotation-toolbar" aria-label="热力图标注工具">
-          <div class="annotation-heading">
-            <span id="annotation-status" aria-live="polite"></span>
-          </div>
-          <div class="annotation-buttons" id="annotation-buttons">
-            <button type="button" class="annotation-blue" data-annotation="xray">X线</button>
-            <button type="button" class="annotation-blue" data-annotation="us">超声</button>
-            <button type="button" class="annotation-blue" data-annotation="ct">CT/MRI</button>
-            <button type="button" class="annotation-yellow" data-annotation="outpatient">门诊白班</button>
-            <button type="button" class="annotation-yellow" data-annotation="outpatient-night">门诊夜班</button>
-            <button type="button" class="annotation-yellow" data-annotation="outpatient-follow">跟诊</button>
-            <button type="button" class="annotation-yellow" data-annotation="annual-leave">年假</button>
-            <button type="button" data-annotation="rest">普休</button>
-            <button type="button" class="annotation-yellow" data-annotation="expansion">拓展</button>
-            <button type="button" class="annotation-yellow" data-annotation="management">管理</button>
-            <button type="button" class="annotation-blank" data-annotation="blank">空白</button>
-          </div>
+        <div class="heatmap-status-bar">
+          <p id="heatmap-swap-status" aria-live="polite"></p>
+          <span id="annotation-status" aria-live="polite"></span>
         </div>
         <div class="heatmap-scroll">
           <div id="heatmap"></div>
@@ -175,6 +170,6 @@
     <script defer src="./assets/schedule-api.js?v=18"></script>
     <script defer src="./assets/comments.js?v=5"></script>
     <script defer src="./assets/rules.js?v=5"></script>
-    <script type="module" src="./assets/app.js?v=180"></script>
+    <script type="module" src="./assets/app.js?v=181"></script>
   </body>
 </html>

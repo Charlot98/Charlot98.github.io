@@ -823,8 +823,8 @@ function parsePreference(raw) {
 
 const annotationLabels = {
   day: "白班", night: "夜班", xray: "X线", ct: "CT/MRI", us: "超声",
-  outpatient: "门诊白班", "outpatient-night": "门诊夜班", "outpatient-follow": "跟诊", "annual-leave": "年假", rest: "普休",
-  expansion: "拓展", "no-night": "不夜", management: "管理", blank: "空白", cancel: "取消指定",
+  outpatient: "门诊", "outpatient-night": "门诊夜班", "outpatient-follow": "跟诊", "annual-leave": "年假", rest: "普休",
+  expansion: "拓展", "no-night": "不夜", management: "管理", blank: "删除排班", cancel: "取消指定",
 };
 
 const manualAssignModes = new Set(["night", "xray", "ct", "us", "outpatient", "outpatient-night", "outpatient-follow", "annual-leave", "management", "expansion"]);
@@ -1865,6 +1865,7 @@ function renderHeatmap() {
     other: "rgba(215, 175, 0, 0.50)",
     "outpatient-double": "rgba(215, 175, 0, 0.85)",
     previous: "rgba(100, 116, 139, 0.42)",
+    rest: "rgba(0, 0, 0, 0)",
     none: "rgba(232, 238, 245, 0.92)",
     xray: "rgba(0, 144, 242, 0.62)",
     ct: "rgba(34, 160, 120, 0.55)",
@@ -1933,7 +1934,7 @@ function renderHeatmap() {
       y: yPositions[personIndex],
       value: 1,
       color: campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
-        : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "transparent"
+        : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "rgba(0, 0, 0, 0)"
           : colors[category],
       className: pointClassName,
       dataLabels: { color: heatmapLabelColor(category, hasWhiteConflict || overCapacityShifts.length > 0 || (parsed.content === "rest" && !restHonored)) },
