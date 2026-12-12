@@ -556,11 +556,9 @@ function queueTableChartRefresh() {
   if (tableChartRefreshPending) return;
   tableChartRefreshPending = true;
   window.requestAnimationFrame(() => {
-    window.setTimeout(() => {
-      tableChartRefreshPending = false;
-      renderHeatmap();
-      refreshLiveCharts();
-    }, 0);
+    tableChartRefreshPending = false;
+    renderHeatmap();
+    queueLiveChartsRefresh();
   });
 }
 
@@ -871,8 +869,12 @@ function manualColumnFor(person, mode) {
 let scheduleSaveTimer = null;
 let scheduleSaveQueue = Promise.resolve();
 let scheduleSaveRevision = 0;
+let scheduleSaving = false;
+let annotationSaveTimer = 0;
 let annotationSyncing = false;
 let collabApplying = false;
+let collabInFlight = false;
+let liveChartsRefreshPending = false;
 let syncedRevision = 0;
 let syncedAnnotationAt = "";
 let collabBase = { schedule: {}, preferences: {}, manualPreferences: {} };
@@ -1054,7 +1056,9 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
   scheduleSaveTimer = window.setTimeout(() => {
     scheduleSaveTimer = 0;
     scheduleSaveQueue = scheduleSaveQueue.catch(() => {}).then(async () => {
+      if (revision !== scheduleSaveRevision) return;
       if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+      scheduleSaving = true;
       await ScheduleApi.ensureAccess();
       const created = await publishLocalSchedule();
       if (created) {
@@ -1088,6 +1092,7 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
           rebaseOntoRemote(migrateEastColumns(cloneData(error.version.payload.schedule), error.version.payload.campuses), error.version.payload.preferences);
           renderTable();
           renderHeatmap();
+          queueLiveChartsRefresh();
         }
       }
       const cloudPayload = cloudVersion.payload || currentPayload(versionNumber, label);
@@ -1102,8 +1107,6 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         preferences: cloneData(cloudPayload.preferences || {}),
         manualPreferences: cloneData(manualPreferences),
       };
-      renderVersionOptions(meta.id);
-      updatePeriodDisplay(currentPeriodKey);
       persistDevCache();
       if (revision === scheduleSaveRevision) {
         const done = `已更新${cloudVersion.label}`;
@@ -1122,8 +1125,10 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         updateAnnotationToolbar();
         updateTableStatus();
       }
+    }).finally(() => {
+      if (revision === scheduleSaveRevision) scheduleSaving = false;
     });
-  }, 500);
+  }, 300);
   return scheduleSaveQueue;
 }
 
@@ -1262,30 +1267,45 @@ function queueAnnotationSave() {
   const revision = ++annotationSaveRevision;
   const versionKey = annotationVersionKey();
   const periodKey = currentPeriodKey;
-  const snapshot = cloneData(preferences);
-  const manualSnapshot = cloneData(manualPreferences);
-  annotationsByPeriod.set(periodKey, cloneData(snapshot));
-  manualAnnotationsByPeriod.set(periodKey, cloneData(manualSnapshot));
+  annotationsByPeriod.set(periodKey, cloneData(preferences));
+  manualAnnotationsByPeriod.set(periodKey, cloneData(manualPreferences));
   persistDevCache();
   annotationSyncing = true;
   annotationStatus = "正在保存标注到云端…";
   updateAnnotationToolbar();
-  annotationSaveQueue = annotationSaveQueue.catch(() => {}).then(async () => {
-    if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-    if (!manualAnnotationSourceErrors.has(periodKey)) await ScheduleApi.saveAnnotations(manualAnnotationVersionKey(periodKey), periodKey, manualSnapshot);
-    await ScheduleApi.saveAnnotations(versionKey, periodKey, snapshot);
-    if (revision === annotationSaveRevision) {
-      annotationStatus = `云端已保存 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
-      updateAnnotationToolbar();
-    }
-  }).catch((error) => {
-    if (revision === annotationSaveRevision) {
-      annotationStatus = `云端保存失败：${error.message || "请稍后重试"}`;
-      updateAnnotationToolbar();
-    }
-  }).finally(() => {
-    if (revision === annotationSaveRevision) annotationSyncing = false;
-  });
+  window.clearTimeout(annotationSaveTimer);
+  annotationSaveTimer = window.setTimeout(() => {
+    annotationSaveTimer = 0;
+    annotationSaveQueue = annotationSaveQueue.catch(() => {}).then(async () => {
+      if (revision !== annotationSaveRevision) return;
+      if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+      const snapshot = cloneData(annotationsByPeriod.get(periodKey) || preferences);
+      const manualSnapshot = cloneData(manualAnnotationsByPeriod.get(periodKey) || manualPreferences);
+      const tasks = [ScheduleApi.saveAnnotations(versionKey, periodKey, snapshot)];
+      if (!manualAnnotationSourceErrors.has(periodKey)) {
+        tasks.push(ScheduleApi.saveAnnotations(manualAnnotationVersionKey(periodKey), periodKey, manualSnapshot));
+      }
+      const [marksResult] = await Promise.all(tasks);
+      if (marksResult?.annotations?.updatedAt && currentPeriodKey === periodKey) {
+        syncedAnnotationAt = marksResult.annotations.updatedAt;
+      }
+      if (collabBase && currentPeriodKey === periodKey) {
+        collabBase.preferences = cloneData(snapshot);
+        collabBase.manualPreferences = cloneData(manualSnapshot);
+      }
+      if (revision === annotationSaveRevision) {
+        annotationStatus = `云端已保存 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+        updateAnnotationToolbar();
+      }
+    }).catch((error) => {
+      if (revision === annotationSaveRevision) {
+        annotationStatus = `云端保存失败：${error.message || "请稍后重试"}`;
+        updateAnnotationToolbar();
+      }
+    }).finally(() => {
+      if (revision === annotationSaveRevision) annotationSyncing = false;
+    });
+  }, 220);
   return annotationSaveQueue;
 }
 
@@ -1306,9 +1326,9 @@ function applyHeatmapAnnotation(person, dateKey) {
     }
     heatmapSwapStatus = `${person} ${dateLabel(dateKey).day}已恢复空白`;
     annotationStatus = "正在自动同步…";
-    renderTable();
+    renderTable([dateKey]);
     renderHeatmap();
-    refreshLiveCharts();
+    queueLiveChartsRefresh();
     commitUndo(undoSnapshot);
     queueAnnotationSave();
     if (changed) queueSilentScheduleSave();
@@ -1348,9 +1368,9 @@ function applyHeatmapAnnotation(person, dateKey) {
     const actionLabel = result.added ? "已排入" : "已撤销";
     heatmapSwapStatus = `${person} ${dateLabel(dateKey).day}${actionLabel}“${annotationLabels[mode]}”`;
     annotationStatus = `${heatmapSwapStatus}，正在自动同步…`;
-    renderTable();
+    renderTable([dateKey]);
     renderHeatmap();
-    refreshLiveCharts();
+    queueLiveChartsRefresh();
     commitUndo(undoSnapshot);
     queueAnnotationSave();
     if (result.changed) queueSilentScheduleSave();
@@ -1369,9 +1389,9 @@ function applyHeatmapAnnotation(person, dateKey) {
     ? `${person} ${dateLabel(dateKey).day}已取消全部指定`
     : `${person} ${dateLabel(dateKey).day}${removed ? "已取消" : "已指定"}“${annotationLabels[mode]}”`;
   annotationStatus = heatmapSwapStatus;
-  renderTable();
+  renderTable([dateKey]);
   renderHeatmap();
-  refreshLiveCharts();
+  queueLiveChartsRefresh();
   commitUndo(undoSnapshot);
   queueAnnotationSave();
   updateAnnotationToolbar();
@@ -1567,9 +1587,9 @@ function swapHeatmapAssignments(target) {
   heatmapSwapStatus = `${swapSummary}${keptNightNote}${restNote}；正在自动同步…`;
   tableStatus = heatmapSwapStatus;
   heatmapSwapSource = null;
-  renderTable();
+  renderTable([source.dateKey, target.dateKey]);
   renderHeatmap();
-  refreshLiveCharts();
+  queueLiveChartsRefresh();
   commitUndo(undoSnapshot);
   queueSilentScheduleSave("换班已完成，正在自动同步…");
   queueAnnotationSave();
@@ -1875,6 +1895,7 @@ function renderHeatmap() {
   const shiftLabels = Object.fromEntries(columns.map(([id, label]) => [id, tableColumnLabel(id, label)]));
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
+  const dateLabelByKey = new Map(heatmapDates.map((dateKey) => [dateKey, dateLabel(dateKey)]));
   const fixedMarks = fixedAnnotationsForDates(heatmapDates);
   const points = visiblePeople.flatMap((person, personIndex) => heatmapDates.map((dateKey, dateIndex) => {
     const x = dateIndex + Math.floor(dateIndex / 7);
@@ -1905,7 +1926,7 @@ function renderHeatmap() {
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
-    const { day, weekday } = dateLabel(dateKey);
+    const { day, weekday } = dateLabelByKey.get(dateKey);
     const issues = [
       hasWhiteConflict && { level: "danger", text: "同日多白班" },
       parsed.content === "rest" && !restHonored && { level: "danger", text: "普休未满足" },
@@ -1965,7 +1986,6 @@ function renderHeatmap() {
   if (heatmapChart && heatmapLayoutKey === nextLayoutKey && container.querySelector(".heatmap-chart-host")) {
     heatmapChart.series[0].setData(points, false, false, false);
     heatmapChart.redraw(false);
-    refreshLiveCharts();
     return;
   }
   container.innerHTML = "";
@@ -2708,6 +2728,15 @@ function refreshLiveCharts() {
   renderRoomChart();
   renderWeekendStatsChart();
   renderCampusStatsChart();
+}
+
+function queueLiveChartsRefresh() {
+  if (liveChartsRefreshPending) return;
+  liveChartsRefreshPending = true;
+  window.requestAnimationFrame(() => {
+    liveChartsRefreshPending = false;
+    refreshLiveCharts();
+  });
 }
 
 function statsTooltipTitle(x, names) {
@@ -3852,6 +3881,10 @@ function clearLegacyLocalScheduleData() {
   }
 }
 
+function hasPendingLocalSync() {
+  return Boolean(scheduleSaveTimer || scheduleSaving || annotationSaveTimer || annotationSyncing);
+}
+
 function startCollabPolling() {
   window.clearInterval(collabTimer);
   const tick = () => {
@@ -3861,8 +3894,10 @@ function startCollabPolling() {
 }
 
 async function syncLiveCollab() {
-  if (!currentVersion?.cloud || !currentVersion?.id || !globalThis.ScheduleApi || collabApplying || tableDragActive) return;
+  if (!currentVersion?.cloud || !currentVersion?.id || !globalThis.ScheduleApi) return;
+  if (collabApplying || collabInFlight || tableDragActive || document.hidden || hasPendingLocalSync()) return;
   const annotationKey = annotationVersionKey();
+  collabInFlight = true;
   let snapshot;
   try {
     snapshot = canEdit && ScheduleApi.hasToken()
@@ -3870,6 +3905,8 @@ async function syncLiveCollab() {
       : await ScheduleApi.liveStatus(currentVersion.id, annotationKey);
   } catch {
     return;
+  } finally {
+    collabInFlight = false;
   }
   renderPresence(snapshot.editors);
   const revision = Number(snapshot.revision || 0);
@@ -3880,19 +3917,21 @@ async function syncLiveCollab() {
     syncedAnnotationAt = annotationAt;
     return;
   }
-  if (scheduleSaveTimer || annotationSyncing) return;
+  if (hasPendingLocalSync() || tableDragActive) return;
   const versionId = currentVersion.id;
   collabApplying = true;
   try {
-    const result = await ScheduleApi.getVersion(versionId);
-    if (currentVersion?.id !== versionId) return;
-    const annotation = await ScheduleApi.getAnnotations(annotationKey).catch(() => null);
+    const [result, annotation] = await Promise.all([
+      ScheduleApi.getVersion(versionId),
+      ScheduleApi.getAnnotations(annotationKey).catch(() => null),
+    ]);
+    if (currentVersion?.id !== versionId || hasPendingLocalSync() || tableDragActive) return;
     const remoteSchedule = migrateEastColumns(cloneData(result.version.payload?.schedule || {}), result.version.payload?.campuses);
     const remotePreferences = annotation?.found
       ? (annotation.annotations?.preferences || {})
       : (result.version.payload?.preferences || {});
     const remoteManualPreferences = await fetchManualPreferences(currentPeriodKey, remotePreferences, true);
-    if (currentVersion?.id !== versionId || tableDragActive) return;
+    if (currentVersion?.id !== versionId || hasPendingLocalSync() || tableDragActive) return;
     const keptLocal = rebaseOntoRemote(remoteSchedule, remotePreferences, remoteManualPreferences);
     syncedRevision = Number(result.version.revision || revision);
     syncedAnnotationAt = annotation?.annotations?.updatedAt || annotationAt;
@@ -3903,7 +3942,7 @@ async function syncLiveCollab() {
     }
     renderTable();
     renderHeatmap();
-    refreshLiveCharts();
+    queueLiveChartsRefresh();
     persistDevCache();
     if (keptLocal && canEdit) queueSilentScheduleSave("正在合并其他人的修改…");
   } catch {
@@ -4476,6 +4515,9 @@ window.addEventListener("resize", () => {
   heatmapResizeTimer = setTimeout(() => {
     if (!document.querySelector("#heatmap-view").classList.contains("is-hidden")) renderHeatmap();
   }, 120);
+});
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentVersion?.cloud) syncLiveCollab();
 });
 document.querySelector("#undo-button").addEventListener("click", undoScheduleEdit);
 document.querySelector("#redo-button").addEventListener("click", redoScheduleEdit);
