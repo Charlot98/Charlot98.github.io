@@ -3676,7 +3676,12 @@ scheduleTable.addEventListener("click", (event) => {
   const target = title ? title.closest("[data-schedule-pane]") : columnHead;
   if (!target || !tableScroll) return;
   const frozenWidth = scheduleTable.querySelector('[data-schedule-pane="dates"]').offsetWidth;
-  const nextLeft = Math.max(0, tableScroll.scrollLeft + target.getBoundingClientRect().left - tableScroll.getBoundingClientRect().left - frozenWidth);
+  const visibleWidth = Math.max(0, tableScroll.clientWidth - frozenWidth);
+  const targetRect = target.getBoundingClientRect();
+  const scrollRect = tableScroll.getBoundingClientRect();
+  const maxLeft = Math.max(0, tableScroll.scrollWidth - tableScroll.clientWidth);
+  const centeredLeft = tableScroll.scrollLeft + (targetRect.left - scrollRect.left) - frozenWidth - (visibleWidth - targetRect.width) / 2;
+  const nextLeft = Math.min(maxLeft, Math.max(0, centeredLeft));
   if (typeof tableScroll.scrollTo === "function") {
     tableScroll.scrollTo({ left: nextLeft, behavior: "smooth" });
   } else {
