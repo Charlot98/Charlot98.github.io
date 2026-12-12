@@ -57,14 +57,14 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(22px, 2.4vw, 31px); letter-
 .access-card span.is-editor { background: var(--navy); color: #fff; }
 .access-card button:hover { background: var(--blue-soft); }
 .period-card { display: inline-flex; align-items: center; gap: 0; height: 28px; padding: 0; border: 0; border-radius: 6px; background: #fff; overflow: hidden; }
-.period-card-copy { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 5px; height: 28px; padding: 0 10px; line-height: 1; white-space: nowrap; }
-.period-card span { color: var(--muted); font-size: 10px; font-weight: 700; }
-.period-card strong { color: var(--navy); font-size: 10.5px; font-weight: 750; }
-.period-nav-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 28px; padding: 0; border: 0; border-radius: 0; background: #eef3f8; color: var(--blue); font-size: 14px; font-weight: 600; line-height: 1; transition: background-color 150ms ease, color 150ms ease; }
-.period-nav-button:hover:not(:disabled) { background: var(--blue-soft); color: var(--navy); }
-.period-nav-button:disabled { cursor: not-allowed; opacity: .35; }
-.period-nav-button.is-create { background: var(--blue-soft); font-size: 14px; }
-.period-nav-button.is-create:hover:not(:disabled) { background: #d6e9fc; }
+.period-card-copy { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 12px; line-height: 1; white-space: nowrap; }
+.period-card span { color: #4b5d73; font-size: 10.5px; font-weight: 700; }
+.period-card strong { color: var(--navy); font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.period-nav-button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: 0 0 28px; padding: 0; border: 0; border-radius: 0; background: #dde8f5; color: var(--navy); font-size: 15px; font-weight: 700; line-height: 1; transition: background-color 150ms ease, color 150ms ease; }
+.period-nav-button:hover:not(:disabled) { background: var(--blue); color: #fff; }
+.period-nav-button:disabled { cursor: not-allowed; background: #e8eef5; opacity: .45; }
+.period-nav-button.is-create { background: var(--blue); color: #fff; font-size: 15px; }
+.period-nav-button.is-create:hover:not(:disabled) { background: var(--navy); color: #fff; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; padding: 11px 13px; border: 1px solid transparent; border-radius: 10px; background: var(--surface); box-shadow: none; transition: border-color 180ms ease; }
 .toolbar:hover { border-color: #d5dde6; }
