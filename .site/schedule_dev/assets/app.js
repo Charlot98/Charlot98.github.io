@@ -462,9 +462,12 @@ function renderTable(dateKeys = null) {
     rows.size === dates.length && dates.every(dateKey => rows.has(dateKey)));
   const changedDates = new Set(dateKeys || []);
   if (partial) {
-    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drag-source, .is-reorder-before, .is-reorder-after, .is-row-unmovable').forEach(node => {
-      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drag-source', 'is-reorder-before', 'is-reorder-after', 'is-row-unmovable');
+    table.classList.toggle("is-move-active", Boolean(tableMoveSource));
+    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-reorder-before, .is-reorder-after, .is-row-unmovable').forEach(node => {
+      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-reorder-before', 'is-reorder-after', 'is-row-unmovable');
     });
+  } else {
+    table.classList?.toggle("is-move-active", Boolean(tableMoveSource));
   }
   const conflictKeys = getWhiteShiftConflictKeys();
   const showExtraColumns = extraTableColumnsVisible();
@@ -721,9 +724,11 @@ function unmovableDropDates(source, visibleColumns = null) {
 }
 
 function updateDropHighlights(activeCell = null) {
+  const tableEl = document.querySelector("#schedule-table");
   if (dropHighlightSource !== tableMoveSource) {
     dropHighlightSource = tableMoveSource;
     dropHighlightCells = [];
+    tableEl?.classList.toggle("is-move-active", Boolean(tableMoveSource));
     const dropWarningDates = occupiedDropDates(tableMoveSource);
     const unmovableDates = unmovableDropDates(tableMoveSource);
     document.querySelectorAll("#schedule-table tbody tr[data-date]").forEach((row) => {
@@ -731,10 +736,11 @@ function updateDropHighlights(activeCell = null) {
     });
     document.querySelectorAll("#schedule-table tbody td").forEach((cell) => {
       const eligible = Boolean(tableMoveSource && canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column));
+      const valid = eligible && !unmovableDates.has(cell.dataset.date);
       cell.classList.toggle("is-drop-eligible", eligible);
       cell.classList.toggle("is-drop-occupied", eligible && dropWarningDates.has(cell.dataset.date));
-      cell.classList.remove("is-drop-active");
-      if (eligible) dropHighlightCells.push(cell);
+      cell.classList.remove("is-drop-active", "is-drop-valid", "is-drop-invalid");
+      if (valid) dropHighlightCells.push(cell);
     });
     document.querySelectorAll("#schedule-table .person-chip").forEach((chip) => {
       chip.classList.toggle("is-drag-source", Boolean(
@@ -746,10 +752,13 @@ function updateDropHighlights(activeCell = null) {
     });
     activeDropCell = null;
   }
-  const next = dropHighlightCells.includes(activeCell) ? activeCell : null;
+  const next = tableMoveSource && activeCell?.dataset?.date ? activeCell : null;
   if (activeDropCell === next) return;
-  activeDropCell?.classList.remove("is-drop-active");
-  next?.classList.add("is-drop-active");
+  activeDropCell?.classList.remove("is-drop-active", "is-drop-valid", "is-drop-invalid");
+  if (next) {
+    const valid = dropHighlightCells.includes(next);
+    next.classList.add("is-drop-active", valid ? "is-drop-valid" : "is-drop-invalid");
+  }
   activeDropCell = next;
 }
 
@@ -4191,24 +4200,31 @@ scheduleTable.addEventListener("dragstart", (event) => {
   requestAnimationFrame(() => updateDropHighlights());
 });
 scheduleTable.addEventListener("dragover", (event) => {
+  if (!tableMoveSource) return;
   const chip = event.target.closest(".person-chip");
   if (canReorderWithinCell(tableMoveSource, chip)) {
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
+    updateDropHighlights();
     updateReorderHighlight(chip, placeAfterChip(chip, event.clientX));
     return;
   }
   updateReorderHighlight();
   const cell = event.target.closest("td[data-date]");
-  if (!cell || !canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column)) return;
+  if (!cell) {
+    updateDropHighlights();
+    return;
+  }
+  updateDropHighlights(cell);
+  if (!canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column)) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
-  updateDropHighlights(cell);
 });
 scheduleTable.addEventListener("dragleave", (event) => {
-  if (!event.target.closest("td[data-date]")) return;
-  updateReorderHighlight();
-  updateDropHighlights();
+  if (!event.relatedTarget || !scheduleTable.contains(event.relatedTarget)) {
+    updateReorderHighlight();
+    updateDropHighlights();
+  }
 });
 scheduleTable.addEventListener("drop", (event) => {
   tableDragActive = false;
