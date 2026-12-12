@@ -75,7 +75,9 @@ let xrayTeachingFirstYear = new Set();
 let fixedAnnotationRules = [];
 let weeklyQuotas = {};
 let quotaExceptionKeys = new Set();
+let latestRoster = null;
 function applyRoster(roster) {
+  latestRoster = cloneData(roster || {});
   weeklyQuotas = roster.weeklyQuotas || {};
   quotaExceptionKeys = new Set((roster.quotaExceptions || []).map(({ person, weekStart }) => `${person}::${weekStart}`));
   groups = roster.groups || [];
@@ -281,8 +283,8 @@ let reorderHighlightChip = null;
 let tableChartRefreshPending = false;
 let tableStatus = "";
 let heatmapSwapSource = null;
-let heatmapSwapMode = "white";
 let heatmapSwapStatus = "";
+let lastHeatmapPointClickAt = 0;
 let annotationMode = "";
 let annotationStatus = "";
 let annotationSaveQueue = Promise.resolve();
@@ -296,6 +298,8 @@ let supervisionWarnings = [];
 const annotationsByPeriod = new Map();
 const manualAnnotationsByPeriod = new Map();
 const manualAnnotationSourceErrors = new Set();
+const boundaryByPeriod = new Map();
+const inFlightVersionFetches = new Map();
 
 const dateLabel = (dateKey) => {
   const date = new Date(`${dateKey}T00:00:00`);
@@ -376,6 +380,7 @@ async function toggleAccessMode() {
   try {
     button.disabled = true;
     if (isAuthenticated) {
+      clearDevCache(globalThis.ScheduleApi?.currentAccount?.());
       globalThis.ScheduleApi?.clearAccess();
       window.location.reload();
       return;
@@ -1099,6 +1104,7 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
       };
       renderVersionOptions(meta.id);
       updatePeriodDisplay(currentPeriodKey);
+      persistDevCache();
       if (revision === scheduleSaveRevision) {
         const done = `已更新${cloudVersion.label}`;
         annotationStatus = done;
@@ -1260,6 +1266,7 @@ function queueAnnotationSave() {
   const manualSnapshot = cloneData(manualPreferences);
   annotationsByPeriod.set(periodKey, cloneData(snapshot));
   manualAnnotationsByPeriod.set(periodKey, cloneData(manualSnapshot));
+  persistDevCache();
   annotationSyncing = true;
   annotationStatus = "正在保存标注到云端…";
   updateAnnotationToolbar();
@@ -1407,10 +1414,15 @@ function hasNightShift(person, dateKey) {
 }
 
 function swapCategoryFor(person, dateKey) {
-  if (heatmapSwapMode === "night") return nightShiftIdsFor(person, dateKey).length === 1 ? "night" : null;
+  if (heatmapSwapSource?.category === "night") {
+    return nightShiftIdsFor(person, dateKey).length === 1 ? "night" : null;
+  }
   const shifts = whiteShiftIdsFor(person, dateKey);
-  if (shifts.length !== 1) return null;
-  return shifts[0] === "outpatient" ? "outpatient" : dominantModality(shifts);
+  if (shifts.length === 1) {
+    return shifts[0] === "outpatient" ? "outpatient" : dominantModality(shifts);
+  }
+  if (!shifts.length && nightShiftIdsFor(person, dateKey).length === 1) return "night";
+  return null;
 }
 
 function shiftIdsForSwapCategory(person, dateKey, category) {
@@ -1503,25 +1515,19 @@ function swapKeepsSupervision(source, target, sourceShiftIds, targetShiftIds) {
 }
 
 function updateHeatmapSwapStatus() {
-  document.querySelectorAll("[data-swap-mode]").forEach((button) => {
-    button.setAttribute("aria-pressed", String(button.dataset.swapMode === heatmapSwapMode));
-    button.disabled = !isAuthenticated;
-  });
   const status = document.querySelector("#heatmap-swap-status");
   if (!status) return;
   status.textContent = isAuthenticated && !canEdit && heatmapSwapSource ? `只读预览 · ${heatmapSwapStatus}` : heatmapSwapStatus;
   status.classList.toggle("is-active", Boolean(heatmapSwapSource));
 }
 
-function setHeatmapSwapMode(mode) {
-  if (mode !== "white" && mode !== "night") return;
-  heatmapSwapMode = mode;
+function clearHeatmapSwapSelection() {
+  if (!heatmapSwapSource && !heatmapSwapStatus) return;
+  const hadSource = Boolean(heatmapSwapSource);
   heatmapSwapSource = null;
-  annotationMode = "";
-  annotationStatus = "";
   heatmapSwapStatus = "";
-  updateAnnotationToolbar();
-  renderHeatmap();
+  if (hadSource) renderHeatmap();
+  else updateHeatmapSwapStatus();
 }
 
 function swapHeatmapAssignments(target) {
@@ -1559,7 +1565,7 @@ function swapHeatmapAssignments(target) {
     : sourceShiftLabel === targetShiftLabel
       ? `${source.person}与${target.person}的同种${swapCategoryLabels[source.category]}已互换`
       : `${source.person}的${sourceShiftLabel}与${target.person}的${targetShiftLabel}已互换`;
-  const keptNightNote = source.category === "night" ? "" : "，夜班保留原位置；如需调整请单独换夜班";
+  const keptNightNote = source.category === "night" ? "" : "，夜班保留原位置";
   const restNote = sourceRestWasUnmet ? `，${source.person}的指定休息已满足` : "";
   heatmapSwapStatus = `${swapSummary}${keptNightNote}${restNote}；正在自动同步…`;
   tableStatus = heatmapSwapStatus;
@@ -1577,9 +1583,7 @@ function handleHeatmapSwapClick(custom) {
   if (!isAuthenticated) return;
   if (!custom?.swappable) {
     heatmapSwapSource = null;
-    heatmapSwapStatus = heatmapSwapMode === "night"
-      ? "请选择仅有一个门诊或科室夜班的单元格"
-      : "请选择仅有一个门诊或科室白班的单元格；夜班请用“换夜班”";
+    heatmapSwapStatus = "请选择仅有一个门诊或科室白班的单元格";
     renderHeatmap();
     return;
   }
@@ -1599,8 +1603,8 @@ function handleHeatmapSwapClick(custom) {
     heatmapSwapStatus = custom.category === "night"
       ? `已选择${custom.person} ${custom.dateLabel} 夜班，蓝框为同等级且双方接班日均有对应白班的人员`
       : isUnmetRest
-        ? `已选择${custom.person} ${custom.dateLabel}未满足的指定休息，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，夜班保留在原日期`
-        : `已选择${custom.person} ${custom.dateLabel} ${swapCategoryLabels[custom.category]}，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，夜班保留在原日期`;
+        ? `已选择${custom.person} ${custom.dateLabel}未满足的指定休息，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，点击热力图外可取消`
+        : `已选择${custom.person} ${custom.dateLabel} ${swapCategoryLabels[custom.category]}，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，点击热力图外可取消`;
     renderHeatmap();
     return;
   }
@@ -1633,6 +1637,7 @@ let boundaryNightByDate = {};
 
 // 跨周期衔接取上一周期最新云端版本的最后7天。
 async function loadPeriodBoundary(periodKey) {
+  if (boundaryByPeriod.has(periodKey)) return boundaryByPeriod.get(periodKey);
   const start = String(periodKey || "").split("_")[0];
   const boundary = { staff: {}, neutral: {}, night: {} };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return boundary;
@@ -1643,8 +1648,7 @@ async function loadPeriodBoundary(periodKey) {
   if (previousMeta) {
     try {
       if (!previousMeta.payload && previousMeta.cloud && globalThis.ScheduleApi) {
-        const result = await ScheduleApi.getVersion(previousMeta.id);
-        previousMeta.payload = cloneData(result.version.payload);
+        await fetchVersionPayload(previousMeta);
       }
       for (let offset = 7; offset >= 1; offset -= 1) {
         const dateKey = dateKeyPlusDay(start, -offset);
@@ -1656,9 +1660,13 @@ async function loadPeriodBoundary(periodKey) {
           .flatMap(([, names]) => names || []))];
         boundary.neutral[dateKey] = [...new Set(streakNeutralShifts.flatMap((shiftId) => day[shiftId] || []))];
       }
+      boundaryByPeriod.set(periodKey, boundary);
+      persistDevCache();
     } catch {
       // 读取失败时只按当前周期计算连续上班。
     }
+  } else {
+    boundaryByPeriod.set(periodKey, boundary);
   }
   return boundary;
 }
@@ -2067,6 +2075,7 @@ function renderHeatmap() {
         clip: false,
         states: { inactive: { opacity: 1 } },
         point: { events: { click() {
+          lastHeatmapPointClickAt = Date.now();
           if (this.options.custom.campusHidden) return;
           if (annotationMode) handleHeatmapAnnotationClick(this.options.custom.person, this.options.custom.dateKey);
           else handleHeatmapSwapClick(this.options.custom);
@@ -3347,6 +3356,8 @@ function makeCloudMeta(version, payload = null) {
     periodKey: version.periodKey,
     cloud: true,
     createdAt: version.createdAt,
+    revision: Number(version.revision || 0),
+    updatedAt: version.updatedAt || "",
     ...(payload ? { payload } : {}),
   };
 }
@@ -3423,6 +3434,7 @@ async function saveAsNewVersion() {
     clearUndoHistory();
     renderVersionOptions(meta.id);
     updatePeriodDisplay(currentPeriodKey);
+    persistDevCache();
     tableStatus = `已另存为${cloudVersion.label}`;
     annotationStatus = tableStatus;
     updateAnnotationToolbar();
@@ -3442,6 +3454,173 @@ async function saveAsNewVersion() {
 }
 
 const lastDevViewKey = "schedule-dev:last-view:v1";
+const devCacheKeyPrefix = "schedule-dev:cache:v2:";
+let devCachePersistTimer = 0;
+
+function devCacheKey(account) {
+  return `${devCacheKeyPrefix}${account}`;
+}
+
+function readDevCache(account) {
+  if (!account || typeof localStorage?.getItem !== "function") return null;
+  try {
+    const data = JSON.parse(localStorage.getItem(devCacheKey(account)) || "null");
+    if (!data || data.account !== account || !Array.isArray(data.versions) || !data.roster) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function writeDevCache(snapshot) {
+  if (!snapshot?.account || typeof localStorage?.setItem !== "function") return;
+  const key = devCacheKey(snapshot.account);
+  try {
+    localStorage.setItem(key, JSON.stringify(snapshot));
+  } catch {
+    try {
+      const currentId = snapshot.lastView?.id;
+      const trimmedPayloads = currentId && snapshot.payloads?.[currentId]
+        ? { [currentId]: snapshot.payloads[currentId] }
+        : {};
+      localStorage.setItem(key, JSON.stringify({ ...snapshot, payloads: trimmedPayloads }));
+    } catch {
+      // 本地存储配额不足时静默降级为纯内存缓存。
+    }
+  }
+}
+
+function clearDevCache(account = "") {
+  try {
+    if (account && typeof localStorage?.removeItem === "function") {
+      localStorage.removeItem(devCacheKey(account));
+    } else if (typeof localStorage?.removeItem === "function") {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith(devCacheKeyPrefix)) localStorage.removeItem(key);
+      }
+    }
+    sessionStorage?.removeItem?.(lastDevViewKey);
+  } catch {
+    // 清理缓存失败不影响正常退出。
+  }
+}
+
+function persistDevCache(immediate = false) {
+  const account = globalThis.ScheduleApi?.currentAccount?.();
+  if (!account || !latestRoster || !versions.length) return;
+  const saveNow = () => {
+    devCachePersistTimer = 0;
+    const activePeriod = currentPeriodKey || currentVersion?.periodKey || "";
+    const payloads = {};
+    for (const item of versions) {
+      if (item.cloud && item.payload && (!activePeriod || item.periodKey === activePeriod || item.id === currentVersion?.id)) {
+        payloads[item.id] = {
+          revision: Number(item.revision || 0),
+          updatedAt: item.updatedAt || "",
+          payload: item.payload,
+        };
+      }
+    }
+    const annotations = {};
+    if (activePeriod && annotationsByPeriod.has(activePeriod)) {
+      annotations[activePeriod] = {
+        marks: annotationsByPeriod.get(activePeriod),
+        manual: manualAnnotationsByPeriod.get(activePeriod) || {},
+      };
+    }
+    const boundaries = {};
+    if (activePeriod && boundaryByPeriod.has(activePeriod)) {
+      boundaries[activePeriod] = boundaryByPeriod.get(activePeriod);
+    }
+    writeDevCache({
+      account,
+      canEdit,
+      savedAt: Date.now(),
+      roster: latestRoster,
+      versions: versions.filter((item) => item.cloud).map(({ payload: _ignored, ...meta }) => meta),
+      lastView: currentVersion?.id ? { id: currentVersion.id, periodKey: activePeriod } : null,
+      activePeriodKey: activePeriod,
+      payloads,
+      annotations,
+      boundaries,
+    });
+  };
+  if (immediate || typeof window?.setTimeout !== "function") {
+    if (devCachePersistTimer) window?.clearTimeout?.(devCachePersistTimer);
+    saveNow();
+    return;
+  }
+  if (devCachePersistTimer) return;
+  devCachePersistTimer = window.setTimeout(saveNow, 150);
+}
+
+function mergeCloudVersions(cloudVersions, cachedPayloads = null) {
+  const previousById = new Map(versions.map((item) => [item.id, item]));
+  return cloudVersions.map((meta) => {
+    const prev = previousById.get(meta.id);
+    const cached = cachedPayloads?.[meta.id];
+    const source = prev?.payload ? prev : (cached?.payload ? cached : null);
+    if (!source) return meta;
+    const sameRevision = meta.revision > 0 && Number(source.revision || 0) === meta.revision;
+    const sameUpdatedAt = !meta.revision && Boolean(meta.updatedAt) && meta.updatedAt === source.updatedAt;
+    if (sameRevision || sameUpdatedAt) {
+      return { ...meta, payload: cloneData(source.payload) };
+    }
+    return meta;
+  });
+}
+
+async function fetchVersionPayload(meta, preloaded = null) {
+  if (!meta) throw new Error("未找到排班版本");
+  if (meta.payload) return cloneData(meta.payload);
+  if (!meta.cloud) throw new Error("仅支持加载云端排班版本");
+  if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+  let request = inFlightVersionFetches.get(meta.id);
+  if (!request) {
+    request = (async () => {
+      const result = await preloaded?.version || await ScheduleApi.getVersion(meta.id);
+      if (!result?.version?.payload) throw new Error("读取云端排班详情失败");
+      return result.version;
+    })();
+    inFlightVersionFetches.set(meta.id, request);
+    request.finally(() => {
+      if (inFlightVersionFetches.get(meta.id) === request) inFlightVersionFetches.delete(meta.id);
+    });
+  }
+  const versionData = await request;
+  const payload = cloneData(versionData.payload);
+  meta.payload = payload;
+  meta.versionNumber = versionData.versionNumber;
+  meta.periodKey = versionData.periodKey;
+  meta.revision = Number(versionData.revision || 0);
+  if (versionData.updatedAt) meta.updatedAt = versionData.updatedAt;
+  return cloneData(payload);
+}
+
+async function preloadPeriodVersions(periodKey) {
+  if (!periodKey || !globalThis.ScheduleApi) return;
+  const targets = versions.filter((item) => item.cloud && item.periodKey === periodKey && !item.payload);
+  if (!targets.length) {
+    persistDevCache();
+    return;
+  }
+  let cursor = 0;
+  const concurrency = Math.min(3, targets.length);
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (cursor < targets.length) {
+      const target = targets[cursor];
+      cursor += 1;
+      if (target.payload) continue;
+      try {
+        await fetchVersionPayload(target);
+      } catch {
+        // 后台预加载失败不影响当前页面。
+      }
+    }
+  });
+  await Promise.all(workers);
+  persistDevCache();
+}
 
 function preloadLastDevView(requestedPeriod) {
   let hint;
@@ -3475,48 +3654,55 @@ function rememberLastDevView(id, periodKey) {
   }
 }
 
-async function loadVersion(versionId, preloaded = null) {
+async function loadVersion(versionId, preloaded = null, options = {}) {
   const revision = ++versionLoadRevision;
   const meta = versions.find((item) => item.id === versionId);
   if (!meta) throw new Error("未找到排班版本");
   const loading = document.querySelector("#loading-screen");
-  loading.textContent = `正在载入${meta.label}…`;
-  const loadingTimer = window.setTimeout(() => {
-    if (revision === versionLoadRevision) loading.classList.remove("is-hidden");
-  }, 120);
-  let payload;
-  if (meta.payload) {
-    payload = cloneData(meta.payload);
-  } else {
-    if (!meta.cloud) throw new Error("仅支持加载云端排班版本");
-    if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-    const result = await preloaded?.version || await ScheduleApi.getVersion(meta.id);
-    if (revision !== versionLoadRevision) return;
-    payload = cloneData(result.version.payload);
-    meta.payload = payload;
-    meta.versionNumber = result.version.versionNumber;
-    meta.periodKey = result.version.periodKey;
-    meta.revision = Number(result.version.revision || 0);
+  const instantReady = Boolean(
+    meta.payload
+    && meta.periodKey
+    && annotationsByPeriod.has(meta.periodKey)
+    && manualAnnotationsByPeriod.has(meta.periodKey),
+  );
+  let loadingTimer = 0;
+  if (!instantReady) {
+    loading.textContent = `正在载入${meta.label}…`;
+    loadingTimer = window.setTimeout(() => {
+      if (revision === versionLoadRevision) loading.classList.remove("is-hidden");
+    }, 120);
   }
+  const payload = meta.payload
+    ? cloneData(meta.payload)
+    : await fetchVersionPayload(meta, preloaded);
   if (revision !== versionLoadRevision) return;
   const periodKey = payload.periodKey || meta.periodKey || "";
   const periodPreload = preloaded?.periodKey === periodKey ? preloaded : null;
   const cachedPreferences = annotationsByPeriod.get(periodKey);
+  const cachedManual = manualAnnotationsByPeriod.get(periodKey);
+  const cachedBoundary = boundaryByPeriod.get(periodKey);
   let preferenceError = false;
-  const storedPreferences = cachedPreferences
-    ? Promise.resolve(cachedPreferences)
-    : (async () => await periodPreload?.marks || await ScheduleApi.getAnnotations(annotationKeyFor(periodKey)))().then(result =>
-        result.found ? result.annotations?.preferences || {} : payload.preferences || {}
-      ).catch(() => {
-        preferenceError = true;
-        return payload.preferences || {};
-      });
-  const boundaryResult = loadPeriodBoundary(periodKey);
-  const [effectiveMarks, manualMarks] = await Promise.all([
-    storedPreferences,
-    fetchManualPreferences(periodKey, storedPreferences, false, periodPreload?.manual),
-  ]);
+  let effectiveMarks;
+  let manualMarks;
+  if (cachedPreferences && cachedManual && !manualAnnotationSourceErrors.has(periodKey)) {
+    effectiveMarks = cloneData(cachedPreferences);
+    manualMarks = cloneData(cachedManual);
+  } else {
+    const storedPreferences = cachedPreferences
+      ? Promise.resolve(cachedPreferences)
+      : (async () => await periodPreload?.marks || await ScheduleApi.getAnnotations(annotationKeyFor(periodKey)))().then(result =>
+          result.found ? result.annotations?.preferences || {} : payload.preferences || {}
+        ).catch(() => {
+          preferenceError = true;
+          return payload.preferences || {};
+        });
+    [effectiveMarks, manualMarks] = await Promise.all([
+      storedPreferences,
+      fetchManualPreferences(periodKey, storedPreferences, false, periodPreload?.manual),
+    ]);
+  }
   if (revision !== versionLoadRevision) return;
+  const boundaryResult = cachedBoundary ? null : loadPeriodBoundary(periodKey);
   schedule = migrateEastColumns(cloneData(payload.schedule), payload.campuses);
   normalizeNightRosters();
   ultrasoundSupervisionEnabled = Boolean(payload.ultrasoundSupervision?.enabled);
@@ -3528,9 +3714,9 @@ async function loadVersion(versionId, preloaded = null) {
   annotationsByPeriod.set(periodKey, cloneData(preferences));
   manualAnnotationsByPeriod.set(periodKey, cloneData(manualPreferences));
   annotationStatus = preferenceError ? "云端标注暂时无法读取，当前显示版本内已有标注" : "";
-  boundaryStaffByDate = {};
-  boundaryNeutralByDate = {};
-  boundaryNightByDate = {};
+  boundaryStaffByDate = cachedBoundary ? cloneData(cachedBoundary.staff) : {};
+  boundaryNeutralByDate = cachedBoundary ? cloneData(cachedBoundary.neutral) : {};
+  boundaryNightByDate = cachedBoundary ? cloneData(cachedBoundary.night) : {};
   tableMoveSource = null;
   tableStatus = "";
   heatmapSwapSource = null;
@@ -3547,21 +3733,30 @@ async function loadVersion(versionId, preloaded = null) {
   window.clearTimeout(loadingTimer);
   loading.classList.add("is-hidden");
   let chartsRendered = false;
-  void boundaryResult.then((boundary) => {
-    if (revision !== versionLoadRevision) return;
-    boundaryStaffByDate = boundary.staff;
-    boundaryNeutralByDate = boundary.neutral;
-    boundaryNightByDate = boundary.night;
-    if (chartsRendered) renderHeatmap();
-  });
-  window.requestAnimationFrame(() => window.setTimeout(() => {
+  if (boundaryResult) {
+    void boundaryResult.then((boundary) => {
+      if (revision !== versionLoadRevision) return;
+      boundaryStaffByDate = boundary.staff;
+      boundaryNeutralByDate = boundary.neutral;
+      boundaryNightByDate = boundary.night;
+      if (chartsRendered) renderHeatmap();
+    });
+  }
+  const renderCharts = () => {
     if (revision !== versionLoadRevision) return;
     renderHeatmap();
     renderRoomChart();
     renderWeekendStatsChart();
     chartsRendered = true;
     window.dispatchEvent(new Event("schedule-table-ready"));
-  }, 0));
+    if (!options.skipPersist) persistDevCache(true);
+    if (!options.skipPreload) void preloadPeriodVersions(periodKey);
+  };
+  if (instantReady) {
+    window.requestAnimationFrame(renderCharts);
+  } else {
+    window.requestAnimationFrame(() => window.setTimeout(renderCharts, 0));
+  }
 }
 
 function clearLegacyLocalScheduleData() {
@@ -3628,11 +3823,80 @@ async function syncLiveCollab() {
     renderHeatmap();
     renderRoomChart();
     renderWeekendStatsChart();
+    persistDevCache();
     if (keptLocal && canEdit) queueSilentScheduleSave("正在合并其他人的修改…");
   } catch {
     // 下一轮继续拉取。
   } finally {
     collabApplying = false;
+  }
+}
+
+function selectPreferredVersion(list, requestedVersion, requestedPeriod, preferredId = "") {
+  const periods = [...new Set(list.map((item) => item.periodKey).filter(Boolean))].sort();
+  const latestPeriod = periods.at(-1);
+  return (requestedVersion && list.find((item) => item.id === requestedVersion))
+    || (preferredId && list.find((item) => item.id === preferredId && (!requestedPeriod || versionMatchesRequest(item, requestedPeriod))))
+    || (requestedPeriod && list.find((item) => versionMatchesRequest(item, requestedPeriod)))
+    || list.find((item) => item.periodKey === latestPeriod)
+    || list[0]
+    || null;
+}
+
+function hydrateFromDevCache(devCache, requestedVersion, requestedPeriod) {
+  if (!devCache?.roster || !Array.isArray(devCache.versions) || !devCache.versions.length) return null;
+  const restoredVersions = devCache.versions.map((item) => {
+    const cached = devCache.payloads?.[item.id];
+    return makeCloudMeta(item, cached?.payload ? cloneData(cached.payload) : null);
+  });
+  const preferred = selectPreferredVersion(restoredVersions, requestedVersion, requestedPeriod, devCache.lastView?.id || "");
+  if (!preferred?.payload) return null;
+  isAuthenticated = true;
+  canEdit = devCache.canEdit !== false;
+  updateAccessModeUI();
+  updateAnnotationToolbar();
+  applyRoster(devCache.roster);
+  versions = restoredVersions;
+  const periodKey = preferred.periodKey || preferred.payload.periodKey || "";
+  const cachedAnn = periodKey && devCache.annotations?.[periodKey];
+  if (cachedAnn?.marks) {
+    annotationsByPeriod.set(periodKey, cloneData(cachedAnn.marks));
+    manualAnnotationsByPeriod.set(periodKey, cloneData(cachedAnn.manual || {}));
+  }
+  const cachedBound = periodKey && devCache.boundaries?.[periodKey];
+  if (cachedBound) boundaryByPeriod.set(periodKey, cloneData(cachedBound));
+  document.querySelector("#people-count").textContent = people.length;
+  document.querySelector("#role-count").textContent = scheduleTableColumns().length;
+  renderVersionOptions(preferred.id);
+  return preferred;
+}
+
+async function syncPeriodAnnotationsInBackground(periodKey) {
+  if (!periodKey || !globalThis.ScheduleApi) return;
+  try {
+    const [marksRes, manualRes] = await Promise.all([
+      ScheduleApi.getAnnotations(annotationKeyFor(periodKey)).catch(() => null),
+      ScheduleApi.getAnnotations(manualAnnotationVersionKey(periodKey)).catch(() => null),
+    ]);
+    if (currentPeriodKey !== periodKey || annotationSyncing) return;
+    const nextMarks = marksRes?.found ? (marksRes.annotations?.preferences || {}) : null;
+    const nextManual = manualRes?.found ? (manualRes.annotations?.preferences || {}) : null;
+    const marksChanged = nextMarks && JSON.stringify(nextMarks) !== JSON.stringify(preferences);
+    const manualChanged = nextManual && JSON.stringify(nextManual) !== JSON.stringify(manualPreferences);
+    if (marksRes?.annotations?.updatedAt) syncedAnnotationAt = marksRes.annotations.updatedAt;
+    if (!marksChanged && !manualChanged) return;
+    if (marksChanged) {
+      preferences = cloneData(nextMarks);
+      annotationsByPeriod.set(periodKey, cloneData(preferences));
+    }
+    if (manualChanged) {
+      manualPreferences = cloneData(nextManual);
+      manualAnnotationsByPeriod.set(periodKey, cloneData(manualPreferences));
+    }
+    renderHeatmap();
+    persistDevCache();
+  } catch {
+    // 后台刷新标注失败不影响当前已展示数据。
   }
 }
 
@@ -3642,28 +3906,88 @@ async function init() {
     const requestedVersion = new URLSearchParams(window.location.search).get("version");
     const requestedPeriod = requestedPeriodToken();
     clearLegacyLocalScheduleData();
-    loading.textContent = "正在从云端载入排班…";
-    loading.classList.remove("is-hidden");
     if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-    await signInToSchedule();
-    const preloaded = preloadLastDevView(requestedPeriod);
-    loading.textContent = "正在从云端载入排班…";
-    const [rosterResult, cloudVersions] = await Promise.all([
-      ScheduleApi.getRoster(),
-      fetchCloudVersions(),
-    ]);
+
+    const hasToken = Boolean(globalThis.ScheduleApi.hasToken?.());
+    const cachedAccount = hasToken ? (globalThis.ScheduleApi.currentAccount?.() || "") : "";
+    const devCache = cachedAccount ? readDevCache(cachedAccount) : null;
+    let hydratedPreferred = null;
+
+    if (devCache) {
+      hydratedPreferred = hydrateFromDevCache(devCache, requestedVersion, requestedPeriod);
+      if (hydratedPreferred) {
+        await loadVersion(hydratedPreferred.id, null, { skipPreload: true, skipPersist: true });
+      }
+    }
+
+    if (!hydratedPreferred) {
+      loading.textContent = "正在从云端载入排班…";
+      loading.classList.remove("is-hidden");
+    }
+
+    let rosterResult;
+    let cloudVersions;
+    let preloaded = null;
+
+    if (hasToken) {
+      const sessionPromise = globalThis.ScheduleApi.checkSession();
+      const rosterPromise = ScheduleApi.getRoster().catch((error) => ({ __error: error }));
+      const versionsPromise = fetchCloudVersions().catch((error) => ({ __error: error }));
+      preloaded = hydratedPreferred ? null : preloadLastDevView(requestedPeriod);
+
+      const session = await sessionPromise;
+      if (!session?.authenticated) {
+        if (cachedAccount) clearDevCache(cachedAccount);
+        hydratedPreferred = null;
+        isAuthenticated = false;
+        canEdit = false;
+        loading.textContent = "正在从云端载入排班…";
+        loading.classList.remove("is-hidden");
+        await signInToSchedule();
+        preloaded = preloadLastDevView(requestedPeriod);
+        [rosterResult, cloudVersions] = await Promise.all([
+          ScheduleApi.getRoster(),
+          fetchCloudVersions(),
+        ]);
+      } else {
+        applyScheduleSession(session);
+        [rosterResult, cloudVersions] = await Promise.all([rosterPromise, versionsPromise]);
+        if (rosterResult?.__error) throw rosterResult.__error;
+        if (cloudVersions?.__error) throw cloudVersions.__error;
+      }
+    } else {
+      await signInToSchedule();
+      preloaded = preloadLastDevView(requestedPeriod);
+      loading.textContent = "正在从云端载入排班…";
+      [rosterResult, cloudVersions] = await Promise.all([
+        ScheduleApi.getRoster(),
+        fetchCloudVersions(),
+      ]);
+    }
+
     applyRoster(rosterResult.roster);
-    versions = cloudVersions;
+    versions = mergeCloudVersions(cloudVersions, devCache?.payloads || null);
     if (!versions.length) throw new Error("云端暂无排班版本");
-    renderVersionOptions();
     document.querySelector("#people-count").textContent = people.length;
     document.querySelector("#role-count").textContent = scheduleTableColumns().length;
-    const latestPeriod = knownPeriodKeys().at(-1);
-    const preferred = versions.find((item) => item.id === requestedVersion)
-      || versions.find((item) => versionMatchesRequest(item, requestedPeriod))
-      || versions.find((item) => item.periodKey === latestPeriod)
-      || versions[0];
-    await loadVersion(preferred.id, preloaded?.id === preferred.id ? preloaded : null);
+    const preferred = selectPreferredVersion(versions, requestedVersion, requestedPeriod, hydratedPreferred?.id || devCache?.lastView?.id || "");
+    const stillFresh = Boolean(
+      hydratedPreferred
+      && preferred?.id === hydratedPreferred.id
+      && preferred?.payload
+      && currentVersion?.id === preferred.id,
+    );
+    if (stillFresh) {
+      currentVersion = preferred;
+      syncedRevision = Number(preferred.revision || syncedRevision);
+      renderVersionOptions(preferred.id);
+      persistDevCache();
+      void syncPeriodAnnotationsInBackground(currentPeriodKey);
+      void preloadPeriodVersions(currentPeriodKey);
+    } else {
+      renderVersionOptions(preferred.id);
+      await loadVersion(preferred.id, preloaded?.id === preferred.id ? preloaded : null);
+    }
     startCollabPolling();
   } catch (error) {
     loading.classList.remove("is-hidden");
@@ -3906,6 +4230,7 @@ document.querySelector("#rename-version-button").addEventListener("click", async
     }
     renderVersionOptions(currentVersion.id);
     if (updated?.revision !== undefined) rememberCollabBase(Number(updated.revision), syncedAnnotationAt);
+    persistDevCache(true);
     tableStatus = `已重命名为「${nextLabel}」`;
     renderTable();
   } catch (error) {
@@ -3939,10 +4264,11 @@ document.querySelector("#delete-version-button").addEventListener("click", async
       { id: removedId, label },
       ...(trashedVersionsCache || []).filter((item) => item.id !== removedId),
     ];
-    versions = await fetchCloudVersions();
+    versions = mergeCloudVersions(await fetchCloudVersions());
     const fallback = nearestPeriodVersion(currentPeriodKey);
     renderVersionOptions(fallback?.id || "");
     if (fallback) await loadVersion(fallback.id);
+    persistDevCache(true);
     tableStatus = `已将${label}放入回收站`;
     renderTable();
   } catch (error) {
@@ -4010,10 +4336,11 @@ document.querySelector("#recycle-list").addEventListener("click", async (event) 
     const restored = await ScheduleApi.restoreVersion(button.dataset.restore);
     trashedVersionsCache = (trashedVersionsCache || []).filter((item) => item.id !== button.dataset.restore);
     document.querySelector("#recycle-overlay").hidden = true;
-    versions = await fetchCloudVersions();
+    versions = mergeCloudVersions(await fetchCloudVersions());
     const id = restored.version?.id;
     renderVersionOptions(id || versions[0]?.id || "");
     if (id) await loadVersion(id);
+    persistDevCache(true);
     tableStatus = `已恢复${restored.version?.label || "该版本"}`;
     renderTable();
   } catch (error) {
@@ -4048,8 +4375,14 @@ document.querySelector("#shift-label-toggle").addEventListener("click", (event) 
 document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
   button.addEventListener("click", () => setHeatmapCampus(button.dataset.heatmapCampus));
 });
-document.querySelectorAll("[data-swap-mode]").forEach((button) => {
-  button.addEventListener("click", () => setHeatmapSwapMode(button.dataset.swapMode));
+document.addEventListener("click", (event) => {
+  if (!heatmapSwapSource) return;
+  const heatmapEl = document.querySelector("#heatmap");
+  const target = event.target instanceof Element ? event.target : null;
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  if (heatmapEl && (path.includes(heatmapEl) || (target && heatmapEl.contains(target)))) return;
+  if (Date.now() - lastHeatmapPointClickAt < 80) return;
+  clearHeatmapSwapSelection();
 });
 document.querySelector("#annotation-buttons").addEventListener("click", (event) => {
   if (!canEdit) return;
@@ -4086,6 +4419,10 @@ window.addEventListener("keydown", (event) => {
   const typing = target?.closest("input:not([type='button']):not([type='submit']):not([type='checkbox']):not([type='radio']), textarea, [contenteditable='true']");
   if (typing) return;
   if (document.querySelector("dialog[open], .rules-overlay:not([hidden]), .schedule-auth-overlay")) return;
+  if (key === "escape" && heatmapSwapSource) {
+    clearHeatmapSwapSelection();
+    return;
+  }
   if (!meta || event.altKey) return;
   const isZ = key === "z" || code === "KeyZ";
   const isY = key === "y" || code === "KeyY";
