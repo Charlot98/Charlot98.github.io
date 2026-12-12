@@ -1598,9 +1598,7 @@ function swapHeatmapAssignments(target) {
 function handleHeatmapSwapClick(custom) {
   if (!isAuthenticated) return;
   if (!custom?.swappable) {
-    heatmapSwapSource = null;
-    heatmapSwapStatus = "请选择仅有一个门诊或科室白班的单元格";
-    renderHeatmap();
+    clearHeatmapSwapSelection();
     return;
   }
   if (!heatmapSwapSource) {
@@ -1610,24 +1608,12 @@ function handleHeatmapSwapClick(custom) {
       category: custom.category,
       group: groupByPerson.get(custom.person),
     };
-    const isUnmetRest = parsePreference(preferences[`${custom.person}::${custom.dateKey}`]).content === "rest";
-    const crossSwapGroup = crossModalitySwapGroup(custom.person);
-    const groupNote = crossSwapGroup || "同等级";
-    const matchNote = crossSwapGroup
-      ? "门诊、X线、CT/MRI或超声白班"
-      : "同班种或可与门诊互换的白班";
-    heatmapSwapStatus = custom.category === "night"
-      ? `已选择${custom.person} ${custom.dateLabel} 夜班，蓝框为同等级且双方接班日均有对应白班的人员`
-      : isUnmetRest
-        ? `已选择${custom.person} ${custom.dateLabel}未满足的指定休息，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，点击热力图外可取消`
-        : `已选择${custom.person} ${custom.dateLabel} ${swapCategoryLabels[custom.category]}，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，点击热力图外可取消`;
+    heatmapSwapStatus = "点击蓝框换班";
     renderHeatmap();
     return;
   }
   if (custom.person === heatmapSwapSource.person && custom.dateKey === heatmapSwapSource.dateKey) {
-    heatmapSwapSource = null;
-    heatmapSwapStatus = "已取消热力图换班选择";
-    renderHeatmap();
+    clearHeatmapSwapSelection();
     return;
   }
   if (isHeatmapSwapCandidate(custom.person, custom.dateKey, custom.category)) {
@@ -1638,12 +1624,7 @@ function handleHeatmapSwapClick(custom) {
     }
     return;
   }
-  const wasNightSelection = heatmapSwapSource?.category === "night";
-  heatmapSwapSource = null;
-  heatmapSwapStatus = wasNightSelection
-    ? "所选单元格不满足同等级、当日有夜班且双方均可接夜班的互换条件，已取消选择"
-    : "所选单元格不满足人员范围、班种、接班日期或带教条件，已取消选择";
-  renderHeatmap();
+  clearHeatmapSwapSelection();
 }
 
 const streakNeutralShifts = ["annual-leave", "expansion"];
