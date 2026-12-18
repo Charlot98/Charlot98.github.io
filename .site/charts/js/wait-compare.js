@@ -223,7 +223,7 @@
       xAxis:dateAxis(),
       yAxis:[{min:0,title:{text:'例'},gridLineColor:'#edf1f6',allowDecimals:false},
         {min:0,title:{text:'分钟'},opposite:true,gridLineWidth:0}],
-      series:[{name:'检查量',type:'column',color:colors[k]+'55',data:times.map(t=>t.stats[k].n),
+      series:[{name:'检查量',type:'column',color:colors[k]+'55',data:times.map(t=>reporting && !t.rows.length ? null : t.stats[k].n),
         tooltip:{valueDecimals:0,valueSuffix:' 例'}},
         {name:metricName(),type:'line',color:colors[k],yAxis:1,data:times.map(t=>t.stats[k][metric]??null)}]
     } : null);
@@ -278,13 +278,12 @@
   }
 
   function columns(label,s) {
-    const row=[label,s[0].n,s[1].n,s[0][metric],s[1][metric],gap(s),metric==='p90'?s[0].mean:s[0].p90,metric==='p90'?s[1].mean:s[1].p90,s[2].n];
-    if (reporting) row.push(s[0].zero,s[1].zero);
+    const row=[label,s[0].n,s[1].n,s[0][metric],s[1][metric],gap(s),metric==='p90'?s[0].mean:s[0].p90,metric==='p90'?s[1].mean:s[1].p90];
+    if (!reporting) row.push(s[2].n);
     return row;
   }
   function present(row, csv=false) {
     return row.map((v,i)=>{
-      if (i>=9) return fmt(v,false,'%');
       if (i<3 || i>7) return v;
       if (!reporting) return fmt(v,i===5);
       if (v==null) return '—';
@@ -307,9 +306,9 @@
   }
   function table() {
     const suffix = metricName();
-    headers=['日期','心超例数','腹超例数','心超'+suffix,'腹超'+suffix,'差距','心超 P90','腹超 P90','双项例数'];
+    headers=['日期','心超例数','腹超例数','心超'+suffix,'腹超'+suffix,'差距','心超 P90','腹超 P90'];
     if (metric==='p90') headers.splice(6,2,'心超均值','腹超均值');
-    if (reporting) headers.push('心超零秒占比','腹超零秒占比');
+    if (!reporting) headers.push('双项例数');
     sorted=times.filter(t=>t.rows.length).map(t=>{
       const values=columns(t.label,t.stats);
       return {t,values};
@@ -338,6 +337,12 @@
     filter.long=$('long').checked;
     filter.positive=reporting && value('zeroMode')==='positive';
     const {start,end}=filter;
+    const year=start.slice(0,4);
+    if (reporting) {
+      const fullYear=start===(year===first.slice(0,4)?first:year+'-01-01') &&
+        end===(year===latest.slice(0,4)?latest:year+'-12-31');
+      $('reportYear').value=start===first && end===latest?'all':fullYear?year:'';
+    }
     const invalid = !start || !end || end<start || start<first || end>latest;
     $('graphs').hidden = $('cards').hidden = $('download').disabled = true;
     if (invalid) {
@@ -350,7 +355,8 @@
     totals=summarize(selected);
     const excluded=result.excluded?' · 已排除超过 24 小时 '+result.excluded+' 例':'';
     if (!selected.length) {
-      $('summary').textContent='当前条件下暂无记录'+excluded;
+      $('summary').textContent=reporting && start>='2025-01-01' && end<='2025-12-31'
+        ? '2025 年缺少独立检查时间，无法计算出报告用时。' : '当前条件下暂无记录'+excluded;
       return;
     }
     const days=1+(Date.parse(end)-Date.parse(start))/DAY;
@@ -363,6 +369,7 @@
       (diff>0?'心超比腹超':'腹超比心超')+(reporting?'多用 ':'多等 ')+fmt(Math.abs(diff))+' 分钟';
     const filters=['weekday','period','doctor','urgent'].filter(id=>value(id)).map(id=>$(id).selectedOptions[0].text);
     if (filter.long) filters.push('含超过 24 小时');
+    if (reporting && start<='2025-12-31' && end>='2025-01-01') filters.push('2025 年缺少独立检查时间，未计入');
     $('summary').textContent=[statement,...filters].join(' · ')+excluded;
     cards(previous);
     timeCharts();
@@ -403,6 +410,17 @@
     $('waitMode').setAttribute('aria-pressed',String(!reporting));
     $('reportMode').setAttribute('aria-pressed',String(reporting));
     $('zeroMode').hidden=!reporting;
+    $('reportYear').hidden=!reporting;
+    if (reporting) {
+      const years=new Set(dates.map(day=>day.slice(0,4)));
+      $('reportYear').options.length=2;
+      for (let y=Number(latest.slice(0,4));y>=Number(first.slice(0,4));y--) {
+        const missing=!years.has(String(y));
+        const option=new Option(y+(missing?' 年（缺数据）':' 年'),String(y));
+        option.disabled=missing;
+        $('reportYear').add(option);
+      }
+    }
     const stage=reporting?'出报告用时':'等待';
     $('basis').textContent=reporting?'检查至报告（分钟）':'登记至检查记录（分钟）';
     $('trendTitle').textContent=stage+'趋势';
@@ -491,6 +509,17 @@
     $('waitMode').onclick=()=>switchMode(false);
     $('reportMode').onclick=()=>switchMode(true);
     $('zeroMode').onchange=render;
+    $('reportYear').onchange=()=>{
+      const y=value('reportYear');
+      if (y==='all') preset('all');
+      else {
+        preset(y===latest.slice(0,4)?'year':null);
+        $('start').value=y===first.slice(0,4)?first:y+'-01-01';
+        $('end').value=y===latest.slice(0,4)?latest:y+'-12-31';
+        $('grain').value='month';
+      }
+      render();
+    };
     $('table').onclick=e=>{
       const {sort,row}=e.target.dataset;
       if (sort!=null) {

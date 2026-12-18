@@ -44,6 +44,7 @@
         <div id="timing" role="group" aria-label="统计阶段">
           <button id="waitMode" aria-pressed="true">等待时长</button>
           <button id="reportMode" aria-pressed="false">出报告用时</button>
+          <select id="reportYear" aria-label="出报告统计年份" hidden><option value="" disabled>自定日期</option><option value="all">全部年份</option></select>
           <select id="zeroMode" aria-label="零秒记录" hidden><option value="positive" selected>仅正用时</option><option value="">含 0 秒</option></select>
         </div>
         <div class="note"><span id="basis">登记至检查记录（分钟）</span> · <span id="coverage"></span> <button id="method">统计口径</button></div>
@@ -85,7 +86,7 @@
     <dialog id="info"><form method="dialog"><button aria-label="关闭">×</button></form>
       <h2>统计口径</h2>
       <p>等待时长按登记日统计，从登记到检查。出报告用时按检查日统计，从检查到报告。两者均无法单独测量扫查时长。</p>
-      <p>出报告统计从 2026 年起。2025 年缺少独立检查时间。0 秒表示检查与报告时间相同，选择“仅正用时”可排除这些记录。P90 为约 90% 的记录未超过的时长。</p>
+      <p>出报告统计自 2023 年 10 月 13 日起，2025 年缺少独立检查时间，未计入。默认仅统计正用时，选择“含 0 秒”可纳入检查与报告时间相同的记录。</p>
       <p>腹超含腹腔套餐、胃肠、消化、泌尿、生殖及腹部单器官检查。单独取样、排空和 FAST 不计。共用时间的心腹双项单列。</p>
       <p>负值、缺时、未检查及取消记录不计，超过 24 小时可选纳入。P90 为第 90 百分位。分布区间含上限。</p>
       <p>时段按 12 时、18 时划分。急诊按科室或项目名称标记。个人筛选按报告医师，科室汇总保留历史检查。</p>
@@ -97,6 +98,6 @@
     </dialog>
   </main>
   <!-- report -->
-  <script src="js/wait-compare.js?v=20261218-reports"></script>
+  <script src="js/wait-compare.js?v=20261218-report-history"></script>
 </body>
 </html>
