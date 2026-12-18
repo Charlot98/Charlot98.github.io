@@ -5,6 +5,24 @@
     { key: 'reviews', name: '审核数', color: '#d78923' }
   ];
   const TOTAL = { name: '报告+审核总数', color: '#2679b8' };
+  // Same selection order, threshold and palette as the CT monthly scatter plot.
+  const DOCTOR_COLORS = [
+    '#7cb5ec', '#f7a35c', '#90ed7d', '#f45b5b', '#2b908f', '#8085e9',
+    '#7798bf', '#aaeeee', '#ff0066', '#eeaaee', '#55bf3b', '#df5353',
+    '#434348', '#91e8e1', '#e4d354', '#7f7f7f', '#f15c80', '#2e7d32'
+  ];
+
+  function bubbleSeries(scatter, selected) {
+    if (!scatter.data.length || selected.size >= 18) {
+      return [{ ...scatter, showInLegend: false, visible: true }];
+    }
+    const groups = new Map();
+    for (const name of selected) {
+      groups.set(name, { name, color: DOCTOR_COLORS[groups.size], data: [], showInLegend: true, visible: true });
+    }
+    for (const point of scatter.data) groups.get(point.custom.doctor).data.push(point);
+    return [...groups.values()].filter(series => series.data.length);
+  }
 
   function chartData(rows, axis, doctors, min, max) {
     const selected = doctors instanceof Set ? doctors : doctors ? new Set([doctors]) : null;
@@ -53,7 +71,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { chartData, doctorGroups, DAY };
+    module.exports = { chartData, doctorGroups, bubbleSeries, DAY };
     return;
   }
 
@@ -145,6 +163,7 @@
     const scatter = Highcharts.chart('daily-scatter', {
       chart: { type: 'bubble', zooming: { type: 'x' } },
       title: { text: '报告与审核总数 · 日气泡（直径＝审核占比）' },
+      legend: { layout: 'horizontal', align: 'center', verticalAlign: 'top' },
       xAxis, yAxis,
       tooltip: {
         formatter() {
@@ -157,7 +176,7 @@
       plotOptions: {
         bubble: { minSize: 6, maxSize: 36, zMin: 0, zMax: 1, sizeBy: 'width', turboThreshold: 0 }
       },
-      series: [{ name: TOTAL.name, color: TOTAL.color, data: [] }]
+      series: []
     });
     const columns = Highcharts.chart('daily-columns', {
       chart: { type: 'column', zooming: { type: 'x' } },
@@ -177,7 +196,7 @@
       status.textContent = !valid ? '请选择有效范围，开始不能晚于结束。' : result.doctorDays
         ? `院内及远程 CT · ${result.doctorDays} 条医师日记录 · 报告与审核分别计数`
         : '所选范围内无数据。';
-      scatter.series[0].setData(result.scatter.data, false);
+      scatter.update({ series: bubbleSeries(result.scatter, selected) }, false, true, false);
       SERIES.forEach((_, index) => columns.series[index].setData(result.columns[index].data, false));
       scatter.xAxis[0].setExtremes(null, null, false);
       columns.xAxis[0].setExtremes(null, null, false);
