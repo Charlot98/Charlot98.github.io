@@ -12,7 +12,8 @@
   const colors = ['#e75492','#2878cf'];
   const names = ['心超','腹超'];
   const daysCN = [...'一二三四五六日'].map(d => '周' + d);
-  const limits = [15,30,45,60,90,120,Infinity];
+  const limits = [30,60,90,120,150,180,210,240,Infinity];
+  const binLabels = limits.map(m => m === Infinity ? '4h+' : m/60 + 'h');
 
   function stats(values) {
     const n = values.length;
@@ -23,9 +24,11 @@
       const i = (n-1)*p, lo = Math.floor(i);
       return a[lo] + (a[Math.ceil(i)] - a[lo]) * (i-lo);
     };
-    let total = 0;
+    let total = 0, within30 = 0, over60 = 0;
     for (const m of a) {
       total += m;
+      if (m <= 30) within30++;
+      if (m > 60) over60++;
       bins[limits.findIndex(limit => m <= limit)]++;
     }
     const q1 = quantile(.25), q3 = quantile(.75), fence = 1.5 * (q3-q1);
@@ -33,7 +36,7 @@
     let last = n-1;
     while (a[last] > q3+fence) last--;
     return {n, bins, mean:total/n, median:quantile(.5), p90:quantile(.9),
-      within:(bins[0]+bins[1])*100/n, over:(bins[4]+bins[5]+bins[6])*100/n,
+      within:within30*100/n, over:over60*100/n,
       max:a[n-1], q1, q3, low, high:a[last],
       outliers:a.filter(v => v < low || v > a[last])};
   }
@@ -156,9 +159,16 @@
   function distribution() {
     const pct = value('unit') === 'pct';
     chart('bins',{
-      legend:{enabled:true},xAxis:{categories:['0–15','15–30','30–45','45–60','60–90','90–120','>120']},
+      legend:{enabled:true},xAxis:{categories:binLabels,labels:{step:1,autoRotation:[-45]}},
       yAxis:{labels:{format:pct?'{value}%':'{value}'}},
-      tooltip:{valueDecimals:pct?1:0,valueSuffix:pct?'%':' 例'},
+      tooltip:{formatter() {
+        const i = this.points[0].point.index;
+        const range = i === 0 ? '≤ 0.5h' : i === limits.length - 1 ? '> 4h' :
+          binLabels[i-1] + ' < 等待 ≤ ' + binLabels[i];
+        return '<b>' + range + '</b><br>' + this.points.map(p =>
+          '<span style="color:' + p.color + '">●</span> ' + p.series.name + '：<b>' +
+          (pct ? fmt(p.y,false,'%') : p.y + ' 例') + '</b>').join('<br>');
+      }},
       series:names.map((name,k)=>({name,type:'column',data:totals[k].bins.map(n =>
         !totals[k].n ? null : pct ? n*100/totals[k].n : n)}))
     });
