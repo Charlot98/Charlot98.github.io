@@ -12,16 +12,64 @@
     '#434348', '#91e8e1', '#e4d354', '#7f7f7f', '#f15c80', '#2e7d32'
   ];
 
+  // Same quadratic least-squares fit and 120 samples as the ultrasound charts.
+  function trend(points) {
+    if (points.length < 3) return [];
+    const start = points[0].x;
+    const span = points[points.length - 1].x - start;
+    if (!span) return [];
+    const matrix = [[0,0,0,0], [0,0,0,0], [0,0,0,0]];
+    for (const {x, y} of points) {
+      const t = (x - start) / span;
+      const terms = [1, t, t * t, y];
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 4; j++) matrix[i][j] += terms[i] * terms[j];
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      let pivot = i;
+      for (let j = i + 1; j < 3; j++) {
+        if (Math.abs(matrix[j][i]) > Math.abs(matrix[pivot][i])) pivot = j;
+      }
+      [matrix[i], matrix[pivot]] = [matrix[pivot], matrix[i]];
+      const scale = matrix[i][i];
+      if (Math.abs(scale) < 1e-12) return [];
+      for (let k = i; k < 4; k++) matrix[i][k] /= scale;
+      for (let j = 0; j < 3; j++) {
+        if (j === i) continue;
+        const factor = matrix[j][i];
+        for (let k = i; k < 4; k++) matrix[j][k] -= factor * matrix[i][k];
+      }
+    }
+    const [a,b,c] = matrix.map(row => row[3]);
+    return Array.from({length: 120}, (_, i) => {
+      const t = i / 119;
+      return [start + span * t, a + b * t + c * t * t];
+    });
+  }
+
   function scatterSeries(scatter, selected) {
     if (!scatter.data.length || selected.size >= 18) {
-      return [{ ...scatter, showInLegend: false, visible: true }];
+      return [{ ...scatter, id: 'daily-all', type: 'scatter', showInLegend: false, visible: true }];
     }
     const groups = new Map();
     for (const name of selected) {
       groups.set(name, { name, color: DOCTOR_COLORS[groups.size], data: [], showInLegend: true, visible: true });
     }
     for (const point of scatter.data) groups.get(point.custom.doctor).data.push(point);
-    return [...groups.values()].filter(series => series.data.length);
+    const series = [];
+    for (const group of groups.values()) {
+      if (!group.data.length) continue;
+      const id = 'daily-doctor-' + group.name;
+      series.push({ ...group, id, type: 'scatter' });
+      const data = trend(group.data);
+      if (data.length) series.push({
+        id: 'daily-trend-' + group.name, linkedTo: id, type: 'spline',
+        name: group.name + ' 回归曲线', color: group.color, data,
+        marker: { enabled: false }, lineWidth: 2, showInLegend: false, visible: true
+      });
+    }
+    return series;
   }
 
   function chartData(rows, axis, doctors, min, max) {
@@ -168,13 +216,17 @@
       xAxis, yAxis,
       tooltip: {
         formatter() {
+          if (this.series.type === 'spline') {
+            const when = tenure ? '入职 ' + formatX(Math.round(this.x)) : formatDate(this.x);
+            return `${escapeText(this.series.name)} · ${when}<br>拟合总数：<b>${this.y.toFixed(2)}</b>`;
+          }
           const { doctor, date, reports, reviews } = this.point.custom;
           return `${escapeText(doctor)} · ${formatDate(date)}${tenure ? ' · 入职 ' + formatX(this.x) : ''}` +
             `<br>总数：<b>${this.y}</b><br>报告数：${reports}<br>审核数：${reviews}`;
         }
       },
       plotOptions: {
-        scatter: { marker: { radius: 4, symbol: 'circle' }, turboThreshold: 0 }
+        scatter: { zIndex: 2, marker: { radius: 4, symbol: 'circle' }, turboThreshold: 0 }
       },
       series: []
     });
