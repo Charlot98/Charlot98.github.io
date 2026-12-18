@@ -169,6 +169,7 @@ loadCSV('csv/doctor_list.csv', function (listCsv) {
     }
   });
 
+  var minCtrl = createScatterMinimum({ select: 'scatter-minimum', onChange: renderCharts });
   var startSel = document.getElementById('start-month');
   var endSel = document.getElementById('end-month');
   months.forEach(function (m) {
@@ -293,8 +294,9 @@ loadCSV('csv/doctor_list.csv', function (listCsv) {
     }
     var sameMonthRange = (startMonth === endMonth);
 
+    var minimum = minCtrl.getValue();
     var totalData = filterDataByMonth(
-      filterData(allTotalData, selectedDoctors), startMonth, endMonth);
+      filterData(allTotalData, selectedDoctors), startMonth, endMonth).filter(function (p) { return p.y >= minimum; });
 
     var tickInt = sameMonthRange ? 24 * 3600 * 1000 * 10 : 30 * 24 * 3600 * 1000;
     var labelFmt = function () {
@@ -339,13 +341,14 @@ loadCSV('csv/doctor_list.csv', function (listCsv) {
     }
 
     Highcharts.chart('container-total', {
-      chart: { type: 'scatter', zoomType: 'xy' },
-      title: { text: '医生每日检查量（总量）' },
+      chart: { type: 'scatter', zooming: { type: 'xy' } },
+      title: { text: '医生每日检查量（总量）', align: 'left', x: 10 },
       xAxis: {
         type: 'datetime', title: { text: null },
         tickInterval: tickInt, labels: { formatter: labelFmt }
       },
-      yAxis: { title: { text: '检查量（次数）' }, min: 0, allowDecimals: false },
+      yAxis: { title: { text: '检查量（次数）' }, min: minimum, startOnTick: false, allowDecimals: false },
+      exporting: minCtrl.exportingOptions(),
       credits: { enabled: false },
       legend: { layout: 'horizontal', align: 'center', verticalAlign: 'top' },
       tooltip: {
@@ -407,6 +410,7 @@ loadCSV('csv/doctor_list.csv', function (listCsv) {
         }
       },
       credits: { enabled: false },
+      exporting: { enabled: false },
       legend: {
         align: 'right',
         verticalAlign: 'top',

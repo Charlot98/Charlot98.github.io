@@ -243,6 +243,7 @@
       }));
       var doctorNames = listedDoctors.concat(otherDoctors);
 
+      var minCtrl = createScatterMinimum({ select: 'scatter-minimum', onChange: renderCharts });
       var months = Object.keys(monthSet).sort();
       var doctorContainer = document.getElementById('doctor-checkboxes');
       var startMonthSel = document.getElementById('start-month');
@@ -353,6 +354,8 @@
         var monthRange = getMonthRange();
         var tenureRange = getTenureRange();
         var points = filterPoints(selectedDoctors);
+        var minimum = minCtrl.getValue();
+        var scatterPoints = points.filter(function (p) { return p.y >= minimum; });
         var showLegend = selectedDoctors.length < 18;
         var doctorColors = ['#7cb5ec', '#f7a35c', '#90ed7d', '#f45b5b', '#2b908f', '#8085e9', '#7798bf', '#aaeeee', '#ff0066', '#eeaaee', '#55bf3b', '#df5353', '#434348', '#91e8e1', '#e4d354', '#7f7f7f', '#f15c80', '#2e7d32'];
 
@@ -360,7 +363,7 @@
 
         if (showLegend) {
           selectedDoctors.forEach(function (doc, i) {
-            var pts = points.filter(function (p) { return p.name === doc; }).sort(function (a, b) { return a.x - b.x; });
+            var pts = scatterPoints.filter(function (p) { return p.name === doc; }).sort(function (a, b) { return a.x - b.x; });
             if (!pts.length) return;
             var color = doctorColors[i % doctorColors.length];
             scatterSeries.push({
@@ -392,13 +395,15 @@
             name: stackReportAudit ? '总数量' : '病例数',
             type: 'scatter',
             color: '#7cb5ec',
-            data: points
+            data: scatterPoints
           }];
         }
 
         Highcharts.chart('container-scatter', {
-          chart: { type: 'scatter', zoomType: useTenure ? 'xy' : 'x' },
+          chart: { type: 'scatter', zooming: { type: 'xy' } },
           title: {
+            align: 'left',
+            x: 10,
             text: label + (useTenure
               ? (stackReportAudit ? ' 医生月度报告及审核数散点图（入职时长）' : ' 医生病例数散点图（入职时长）')
               : stackReportAudit
@@ -420,9 +425,11 @@
           },
           yAxis: {
             title: { text: stackReportAudit ? '总数量' : '病例数' },
-            min: 0,
+            min: minimum,
+            startOnTick: false,
             allowDecimals: false
           },
+          exporting: minCtrl.exportingOptions(),
           credits: { enabled: false },
           legend: {
             enabled: showLegend,
@@ -514,6 +521,7 @@
             } : { enabled: false }
           },
           credits: { enabled: false },
+          exporting: { enabled: false },
           tooltip: stackReportAudit ? {
             shared: true,
             formatter: function () {

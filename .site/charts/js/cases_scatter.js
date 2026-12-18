@@ -99,6 +99,53 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
     months = filled.concat(months);
   }
 
+  Highcharts.setOptions({
+    lang: {
+      contextButtonTitle: '图表菜单',
+      minimumButtonTitle: '切换纵轴最低下限刻度（1-10）',
+      viewFullscreen: '全屏查看',
+      exitFullscreen: '退出全屏',
+      printChart: '打印图表',
+      downloadPNG: '下载 PNG 图片',
+      downloadJPEG: '下载 JPEG 图片',
+      downloadPDF: '下载 PDF 文档',
+      downloadSVG: '下载 SVG 矢量图',
+      resetZoom: '重置缩放',
+      resetZoomTitle: '重置缩放比例为 1:1'
+    }
+  });
+
+  var MIN_THRESHOLD_LOWER = 1;
+  var MIN_THRESHOLD_UPPER = 10;
+  var DEFAULT_MIN_THRESHOLD = 2;
+  var minimumSelect = document.getElementById('scatter-minimum');
+  var chartInstance = null;
+
+  function clampMinimum(val) {
+    var n = parseInt(val, 10);
+    if (isNaN(n)) return DEFAULT_MIN_THRESHOLD;
+    if (n < MIN_THRESHOLD_LOWER) return MIN_THRESHOLD_LOWER;
+    if (n > MIN_THRESHOLD_UPPER) return MIN_THRESHOLD_UPPER;
+    return n;
+  }
+
+  var currentMinimum = clampMinimum(minimumSelect ? minimumSelect.value : DEFAULT_MIN_THRESHOLD);
+  if (minimumSelect) {
+    minimumSelect.value = String(currentMinimum);
+    minimumSelect.addEventListener('change', function () {
+      setMinimum(minimumSelect.value);
+    });
+  }
+
+  function setMinimum(val) {
+    var next = clampMinimum(val);
+    currentMinimum = next;
+    if (minimumSelect && Number(minimumSelect.value) !== next) {
+      minimumSelect.value = String(next);
+    }
+    renderCharts();
+  }
+
   var startSel = document.getElementById('start-month');
   var endSel = document.getElementById('end-month');
   months.forEach(function (m) {
@@ -121,28 +168,39 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
   var order = ['预备', '初级', '中级', '副高级', '高级'];
   var levelColors = { '预备': '#7cb5ec', '初级': '#434348', '中级': '#90ed7d', '副高级': '#b784d7', '高级': '#f7a35c', '全部': '#95a5a6' };
 
-  function buildSeriesFromMap(map) {
+  function buildSeriesFromMap(map, visibleById) {
     var result = [];
     order.forEach(function (lvl) {
       if (!map[lvl]) return;
       var dataArr = map[lvl].slice();
       dataArr.sort(function (a, b) { return a.x - b.x; });
-      result.push({ name: lvl, id: 'level-' + lvl, data: dataArr });
+      var id = 'level-' + lvl;
+      var item = { name: lvl, id: id, data: dataArr };
+      if (visibleById && Object.prototype.hasOwnProperty.call(visibleById, id)) {
+        item.visible = visibleById[id];
+      }
+      result.push(item);
     });
     Object.keys(map).forEach(function (lvl) {
       if (order.indexOf(lvl) !== -1) return;
       var dataArr = map[lvl].slice();
       dataArr.sort(function (a, b) { return a.x - b.x; });
-      result.push({ name: lvl, id: lvl === '全部' ? 'level-全部' : undefined, data: dataArr });
+      var id = lvl === '全部' ? 'level-全部' : undefined;
+      var key = id || lvl;
+      var item = { name: lvl, id: id, data: dataArr };
+      if (visibleById && Object.prototype.hasOwnProperty.call(visibleById, key)) {
+        item.visible = visibleById[key];
+      }
+      result.push(item);
     });
     return result;
   }
 
-  function filterMapByRange(map, startMonth, endMonth) {
+  function filterMapByRange(map, startMonth, endMonth, minimum) {
     var out = {};
     Object.keys(map).forEach(function (lvl) {
       var pts = map[lvl].filter(function (p) {
-        return p._monthKey >= startMonth && p._monthKey <= endMonth;
+        return p._monthKey >= startMonth && p._monthKey <= endMonth && p.y >= minimum;
       });
       if (pts.length) out[lvl] = pts;
     });
@@ -221,7 +279,7 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
   }
 
   /** 为 levels 等级生成回归曲线序列（病例量 y） */
-  function buildRegressionSeries(filteredMap, levels) {
+  function buildRegressionSeries(filteredMap, levels, visibleById) {
     levels = levels || order.concat(['全部']);
     var arr = [];
     levels.forEach(function (lvl) {
@@ -230,22 +288,82 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
       var result = polynomialRegression(pts, 'x', 'y', 2);
       if (!result) return;
       var lineData = regressionCurveData(pts, result, 'x', 'y');
-      arr.push({
+      var parentId = 'level-' + lvl;
+      var item = {
+        id: 'reg-' + lvl,
         name: lvl + ' 回归曲线',
         type: 'spline',
         data: lineData,
         marker: { enabled: false },
-        line: { width: 2 },
+        lineWidth: 2,
         color: levelColors[lvl] || '#666',
         showInLegend: false,
-        linkedTo: 'level-' + lvl,
+        linkedTo: parentId,
         enableMouseTracking: true
-      });
+      };
+      if (visibleById && Object.prototype.hasOwnProperty.call(visibleById, parentId)) {
+        item.visible = visibleById[parentId];
+      }
+      arr.push(item);
     });
     return arr;
   }
 
-  /** 为 levels 等级生成回归曲线序列（费用 fee） */
+  /** 构建 Highcharts 内置导出工具栏（含纵轴最低下限刻度 1-10 切换菜单） */
+  function buildExportingOptions(minimum) {
+    var menuItemDefinitions = {};
+    var menuItems = [];
+    for (var k = MIN_THRESHOLD_LOWER; k <= MIN_THRESHOLD_UPPER; k++) {
+      (function (val) {
+        var key = 'minThreshold' + val;
+        menuItems.push(key);
+        menuItemDefinitions[key] = {
+          text: (val === minimum ? '✓ ' : '\u3000') + '最低下限 ≥ ' + val,
+          onclick: function () {
+            setMinimum(val);
+          }
+        };
+      })(k);
+    }
+    return {
+      enabled: true,
+      menuItemDefinitions: menuItemDefinitions,
+      buttons: {
+        contextButton: {
+          align: 'right',
+          verticalAlign: 'top'
+        },
+        minimumButton: {
+          text: '下限刻度 ≥ ' + minimum + ' ▾',
+          titleKey: 'minimumButtonTitle',
+          className: 'highcharts-minimum-button',
+          menuClassName: 'highcharts-minimum-menu',
+          symbol: null,
+          align: 'right',
+          verticalAlign: 'top',
+          y: -1,
+          theme: {
+            fill: '#f7f9fc',
+            stroke: '#d0d7de',
+            'stroke-width': 1,
+            r: 4,
+            padding: 6,
+            style: {
+              color: '#24292f',
+              fontSize: '12px',
+              fontWeight: '500'
+            },
+            states: {
+              hover: { fill: '#eaeef2', stroke: '#afb8c1' },
+              select: { fill: '#e2e8f0', stroke: '#8c959f' }
+            }
+          },
+          menuItems: menuItems
+        }
+      }
+    };
+  }
+
   function renderCharts() {
     if (!months.length) return;
     var startMonth = startSel.value;
@@ -254,31 +372,59 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
       var tmp = startMonth; startMonth = endMonth; endMonth = tmp;
     }
     var sameMonthRange = (startMonth === endMonth);
-    var filteredMap = filterMapByRange(seriesMap, startMonth, endMonth);
-    var series = buildSeriesFromMap(filteredMap);
+    var minimum = currentMinimum;
 
-    var seriesForCounts = series;
+    var visibleById = {};
+    if (chartInstance && chartInstance.series) {
+      chartInstance.series.forEach(function (s) {
+        if (s.type === 'scatter') {
+          visibleById[s.options.id || s.name] = s.visible;
+        }
+      });
+    }
 
-    var regressionCounts = buildRegressionSeries(filteredMap);
+    var filteredMap = filterMapByRange(seriesMap, startMonth, endMonth, minimum);
+    var seriesForCounts = buildSeriesFromMap(filteredMap, visibleById);
+    var regressionCounts = buildRegressionSeries(filteredMap, null, visibleById);
     var allSeriesCounts = seriesForCounts.concat(regressionCounts);
 
-    Highcharts.chart('container-levels', {
-      chart: { type: 'scatter', zoomType: 'x' },
+    var xAxisOpts = {
+      type: 'datetime',
       title: { text: null },
-      xAxis: {
-        type: 'datetime',
-        title: { text: null },
-        tickInterval: sameMonthRange ? 24 * 3600 * 1000 * 10 : 30 * 24 * 3600 * 1000,
-        labels: {
-          formatter: function () {
-            return sameMonthRange
-              ? Highcharts.dateFormat('%Y-%m-%d', this.value)
-              : Highcharts.dateFormat('%Y-%m', this.value);
-          }
+      tickInterval: sameMonthRange ? 24 * 3600 * 1000 * 10 : 30 * 24 * 3600 * 1000,
+      labels: {
+        formatter: function () {
+          return sameMonthRange
+            ? Highcharts.dateFormat('%Y-%m-%d', this.value)
+            : Highcharts.dateFormat('%Y-%m', this.value);
         }
-      },
-      yAxis: { title: { text: '平均病例数' }, min: 0, allowDecimals: false },
-      legend: { layout: 'horizontal', align: 'center', verticalAlign: 'top' },
+      }
+    };
+    var yAxisOpts = {
+      title: { text: '平均病例数' },
+      min: minimum,
+      startOnTick: false,
+      allowDecimals: false
+    };
+    var exportingOpts = buildExportingOptions(minimum);
+
+    if (chartInstance) {
+      chartInstance.update({
+        xAxis: xAxisOpts,
+        yAxis: yAxisOpts,
+        exporting: exportingOpts,
+        series: allSeriesCounts
+      }, true, true, false);
+      return;
+    }
+
+    chartInstance = Highcharts.chart('container-levels', {
+      chart: { type: 'scatter', zooming: { type: 'xy' } },
+      title: { text: null },
+      xAxis: xAxisOpts,
+      yAxis: yAxisOpts,
+      exporting: exportingOpts,
+      legend: { layout: 'horizontal', align: 'left', verticalAlign: 'top', x: 36, y: 0 },
       credits: { enabled: false },
       tooltip: {
         useHTML: true, headerFormat: '',

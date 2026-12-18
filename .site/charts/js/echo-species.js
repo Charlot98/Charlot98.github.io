@@ -33,6 +33,7 @@
       },
       title: { text: null },
       credits: { enabled: false },
+      exporting: { enabled: false },
       accessibility: { enabled: false }
     };
   }
@@ -101,6 +102,7 @@
   }
 
   function fitQuadratic(points, start) {
+    if (points.length < 3) return null;
     var observations = points.map(function (point) {
       return { x: Math.round((point[0] - start) / DAY_MS), y: point[1] };
     });
@@ -139,6 +141,7 @@
       matrix[column] = matrix[pivot];
       matrix[pivot] = temporary;
       var divisor = matrix[column][column];
+      if (Math.abs(divisor) < 1e-12) return null;
       for (var cell = column; cell < 4; cell += 1) matrix[column][cell] /= divisor;
       for (var target = 0; target < 3; target += 1) {
         if (target === column) continue;
@@ -153,6 +156,7 @@
   }
 
   function regressionPoints(model, start) {
+    if (!model) return [];
     var endIndex = Math.round((FORECAST_END - start) / DAY_MS);
     var points = [];
     for (var index = 0; index <= endIndex; index += 7) {
@@ -174,12 +178,15 @@
     setText('forecast-total', number(data.forecast2026.total) + ' 例');
   }
 
-  function renderDaily(data) {
+  function renderDaily(data, minCtrl) {
+    var minimum = minCtrl.getValue();
     var start = Date.parse(data.dataStart + 'T00:00:00Z');
-    var dogRegression = fitQuadratic(data.daily.dog, start);
-    var catRegression = fitQuadratic(data.daily.cat, start);
+    var dog = data.daily.dog.filter(function (point) { return point[1] >= minimum; });
+    var cat = data.daily.cat.filter(function (point) { return point[1] >= minimum; });
+    var dogRegression = fitQuadratic(dog, start);
+    var catRegression = fitQuadratic(cat, start);
     var options = commonChart('line');
-    options.chart.zoomType = 'x';
+    options.chart.zooming = { type: 'xy' };
     options.chart.spacing = [22, 12, 18, 6];
     options.xAxis = {
       type: 'datetime',
@@ -197,6 +204,9 @@
       plotLines: [{ value: Date.UTC(2026, 7, 1), width: 1, color: '#7b8491', dashStyle: 'ShortDash' }]
     };
     options.yAxis = countAxis('每日病例数（例）');
+    options.yAxis.min = minimum;
+    options.yAxis.startOnTick = false;
+    options.exporting = minCtrl.exportingOptions();
     options.legend = legend();
     options.tooltip = darkTooltip(function () {
       if (this.series.options.species) {
@@ -217,11 +227,11 @@
     options.series = [
       {
         id: 'dog-series', name: '犬', species: '犬', type: 'scatter', color: 'rgba(47, 111, 237, 0.38)',
-        marker: { enabled: true, radius: 2.6, symbol: 'circle' }, data: data.daily.dog
+        marker: { enabled: true, radius: 2.6, symbol: 'circle' }, data: dog
       },
       {
         id: 'cat-series', name: '猫', species: '猫', type: 'scatter', color: 'rgba(243, 165, 59, 0.42)',
-        marker: { enabled: true, radius: 2.6, symbol: 'circle' }, data: data.daily.cat
+        marker: { enabled: true, radius: 2.6, symbol: 'circle' }, data: cat
       },
       {
         name: '犬 二次回归', type: 'line', linkedTo: 'dog-series', showInLegend: false, color: COLORS.dog,
@@ -371,7 +381,9 @@
 
   function render(data) {
     renderSummary(data);
-    renderDaily(data);
+    var minCtrl = createScatterMinimum({ select: 'scatter-minimum', onChange: updateDaily });
+    function updateDaily() { renderDaily(data, minCtrl); }
+    updateDaily();
     renderHcmShare(data.hcmShare);
     renderSpecies(data.speciesShare);
     renderAge(data.hcmAge);

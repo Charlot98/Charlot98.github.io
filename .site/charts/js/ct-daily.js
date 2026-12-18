@@ -72,7 +72,7 @@
     return series;
   }
 
-  function chartData(rows, axis, doctors, min, max) {
+  function chartData(rows, axis, doctors, min, max, minimum = 2) {
     const selected = doctors instanceof Set ? doctors : doctors ? new Set([doctors]) : null;
     const points = [];
     const byDoctor = new Map();
@@ -87,7 +87,7 @@
       const totals = byDoctor.get(row.doctor) || { reports: 0, reviews: 0 };
       for (const { key } of SERIES) totals[key] += row[key];
       const total = row.reports + row.reviews;
-      if (total > 0) {
+      if (total >= minimum) {
         points.push({ x, y: total, custom: { doctor: row.doctor, date: row.date, reports: row.reports, reviews: row.reviews } });
       }
       doctorDays++;
@@ -168,6 +168,7 @@
       status.textContent = tenure ? '暂无可按入职时长统计的数据。' : '暂无 CT 日统计数据。';
       return;
     }
+    const minCtrl = createScatterMinimum({ select: 'scatter-minimum', onChange: () => render() });
     const { min, max } = points.reduce((range, point) => {
       const x = point[axis];
       return { min: Math.min(range.min, x), max: Math.max(range.max, x) };
@@ -210,10 +211,13 @@
     const xAxis = { type: tenure ? 'linear' : 'datetime', title: { text: axisLabel } };
     const yAxis = { min: 0, allowDecimals: false, title: { text: '份数' } };
     const scatter = Highcharts.chart('daily-scatter', {
-      chart: { type: 'scatter', zooming: { type: 'x' } },
-      title: { text: '当日报告与审核总数' },
+      chart: { type: 'scatter', zooming: { type: 'xy' } },
+      title: { text: '当日报告与审核总数', align: 'left', x: 10 },
       legend: { layout: 'horizontal', align: 'center', verticalAlign: 'top' },
-      xAxis, yAxis,
+      exporting: minCtrl.exportingOptions(),
+      credits: { enabled: false },
+      xAxis,
+      yAxis: { ...yAxis, min: minCtrl.getValue(), startOnTick: false },
       tooltip: {
         formatter() {
           if (this.series.type === 'spline') {
@@ -233,6 +237,8 @@
     const columns = Highcharts.chart('daily-columns', {
       chart: { type: 'column', zooming: { type: 'x' } },
       title: { text: 'CT 医师报告与审核总数' },
+      exporting: { enabled: false },
+      credits: { enabled: false },
       xAxis: { categories: [] },
       yAxis: {
         ...yAxis,
@@ -260,11 +266,16 @@
       const valid = start.checkValidity() && end.checkValidity() &&
         Number.isFinite(startValue) && Number.isFinite(endValue) && startValue <= endValue;
       const selected = new Set(choices.filter(c => c.checked).map(c => c.value));
-      const result = chartData(points, axis, selected, valid ? startValue : Infinity, endValue);
+      const minimum = minCtrl.getValue();
+      const result = chartData(points, axis, selected, valid ? startValue : Infinity, endValue, minimum);
       status.textContent = !valid ? '请选择有效范围，开始不能晚于结束。' : result.doctorDays
         ? `院内及远程 CT · ${result.doctorDays} 条医师日记录 · 报告与审核分别计数`
         : '所选范围内无数据。';
-      scatter.update({ series: scatterSeries(result.scatter, selected) }, false, true, false);
+      scatter.update({
+        yAxis: { min: minimum, startOnTick: false },
+        exporting: minCtrl.exportingOptions(),
+        series: scatterSeries(result.scatter, selected)
+      }, false, true, false);
       const range = tenure ? '入职 ' + start.value + '–' + end.value + ' 天' : start.value + ' 至 ' + end.value;
       columns.setTitle({ text: 'CT 医师报告与审核总数' + (valid ? '（' + range + '）' : '') }, undefined, false);
       columns.xAxis[0].setCategories(result.categories, false);

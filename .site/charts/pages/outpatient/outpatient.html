@@ -6,11 +6,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <link rel="icon" href="statistics.png" type="image/png" />
   <title>门诊挂号医生接诊量散点图</title>
-  <link rel="stylesheet" href="css/common.css?v=20260802l" />
+  <link rel="stylesheet" href="css/common.css?v=20261219-minimum" />
   <script src="js/auth.js"></script>
   <script src="js/nav-items.js"></script>
   <script src="js/nav-sidebar.js?v=20260802c"></script>
   <script src="js/highcharts.js"></script>
+  <script src="js/exporting.js"></script>
+  <script src="js/scatter-minimum.js"></script>
   <script src="js/utils.js?v=20260802e"></script>
   <style>
     .doctor-filter-panel {
@@ -173,6 +175,13 @@
         <select id="start-month"></select>
         <span>结束月份：</span>
         <select id="end-month"></select>
+        <label class="scatter-minimum" title="散点纵轴最低下限（含，可调范围 1-10）">最低下限
+          <select id="scatter-minimum">
+            <option value="1">1</option><option value="2" selected>2</option><option value="3">3</option>
+            <option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option>
+            <option value="8">8</option><option value="9">9</option><option value="10">10</option>
+          </select>
+        </label>
       </div>
       <div class="page-title">不同医生每日总接诊量</div>
     </div>
@@ -353,6 +362,8 @@
           });
         });
 
+        var minCtrl = createScatterMinimum({ select: 'scatter-minimum', onChange: render });
+        var scatterChart = null;
         var doctors = Object.keys(doctorMap);
         doctors.sort(function (a, b) {
           var sa = doctorMap[a].reduce(function (s, p) { return s + p.y; }, 0);
@@ -434,10 +445,14 @@
 
         function render() {
           var picked = selectedDoctors();
+          var minimum = minCtrl.getValue();
+          var exportingOpts = minCtrl.exportingOptions();
           if (!picked.length) {
             countEl.textContent = '当前已选 0 位医生';
-            Highcharts.chart('container-doctor-scatter', {
+            scatterChart = Highcharts.chart('container-doctor-scatter', {
               title: { text: null },
+              exporting: exportingOpts,
+              credits: { enabled: false },
               series: []
             });
             return;
@@ -466,7 +481,7 @@
             var ptsRaw = doctorMap[doc]
               .filter(function (p) {
                 var mk = (p.dayKey || '').slice(0, 7);
-                return mk >= startMonth && mk <= endMonth;
+                return mk >= startMonth && mk <= endMonth && p.y >= minimum;
               })
               .sort(function (a, b) { return a.x - b.x; });
             var pts = ptsRaw.map(function (p) {
@@ -495,6 +510,7 @@
               var fit = polynomialRegression(pts);
               if (fit) {
                 series.push({
+                  id: 'doctor-reg-' + doc,
                   name: doc + ' 回归曲线',
                   type: 'spline',
                   data: buildRegressionLine(pts, fit, 120),
@@ -509,8 +525,8 @@
             }
           });
 
-          Highcharts.chart('container-doctor-scatter', {
-            chart: { zoomType: 'x' },
+          scatterChart = Highcharts.chart('container-doctor-scatter', {
+            chart: { zooming: { type: 'xy' } },
             title: { text: null },
             xAxis: {
               type: 'datetime',
@@ -529,14 +545,18 @@
             },
             yAxis: {
               title: { text: '总接诊量' },
-              min: 0,
+              min: minimum,
+              startOnTick: false,
               allowDecimals: false
             },
+            exporting: exportingOpts,
             legend: {
               enabled: showLegend,
               layout: 'horizontal',
-              align: 'center',
-              verticalAlign: 'top'
+              align: 'left',
+              verticalAlign: 'top',
+              x: 36,
+              y: 0
             },
             credits: { enabled: false },
             tooltip: {
