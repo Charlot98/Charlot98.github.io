@@ -64,9 +64,6 @@
       group.sort((a,b) => Number.isFinite(a.hire) && Number.isFinite(b.hire) ? a.hire - b.hire :
         Number.isFinite(a.hire) ? -1 : Number.isFinite(b.hire) ? 1 : a.name.localeCompare(b.name,'zh-CN'));
     }
-    for (const name of [...seen].sort((a,b)=>a.localeCompare(b,'zh-CN'))) {
-      if (!roster.has(name)) groups.other.push({name, level:'其它'});
-    }
     return groups;
   }
 
@@ -112,7 +109,7 @@
         doctor, date, tenure: (date - Date.parse(person?.['入职时间'])) / DAY,
         reports: Number(row['报告数量']), reviews: Number(row['审核数量'])
       };
-    }).filter(row => row.doctor && Number.isFinite(row.date) &&
+    }).filter(row => roster.has(row.doctor) && Number.isFinite(row.date) &&
       Number.isFinite(row.reports) && Number.isFinite(row.reviews) &&
       (!tenure || (Number.isFinite(row.tenure) && row.tenure >= 0)));
     if (!points.length) {

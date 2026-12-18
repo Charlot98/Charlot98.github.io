@@ -1,5 +1,5 @@
 (function (global) {
-  var CACHE_PREFIX = 'vetvault:v5.2:ct-combined-v1:';
+  var CACHE_PREFIX = 'vetvault:v5.2:physicians-v1:';
   var CACHE_TTL_MS = 15 * 60 * 1000;
   var CACHE_MAX_ENTRY_CHARS = 1500000;
   var CACHE_MAX_TOTAL_CHARS = 3000000;
@@ -210,6 +210,10 @@
   function getRoster() {
     if (!rosterPromise) {
       rosterPromise = fetchAll(rosterSpec).then(function (rows) {
+        rows = rows.filter(function (person) {
+          return person.doctor_type === '医师' && !person.dashboard_hidden &&
+            person.doctor_level !== '不显示' && person.doctor_name && person.doctor_name.trim();
+        });
         return {
           rows: rows,
           byName: new Map(rows.map(function (row) { return [row.doctor_name.trim(), row]; }))
@@ -224,8 +228,7 @@
   function applyRoster(rows, roster) {
     return rows.filter(function (row) {
       var person = roster.byName.get(String(row.doctor_name || '').trim());
-      if (!person) return true;
-      if (person.dashboard_hidden) return false;
+      if (!person) return false;
       row.doctor_name = person.doctor_name;
       if ('doctor_level' in row) row.doctor_level = person.doctor_level;
       if ('doctor_code' in row) row.doctor_code = person.doctor_code;
@@ -255,7 +258,7 @@
       var roster = await getRoster();
       var columns = Object.assign({}, rosterSpec.columns);
       delete columns.dashboard_hidden;
-      return toCSV(roster.rows.filter(function (row) { return !row.dashboard_hidden; }), columns);
+      return toCSV(roster.rows, columns);
     }
     var spec = sources[key];
     if (!spec && projectSources[key]) spec = projectSpec(projectSources[key][0], projectSources[key][1]);
@@ -336,8 +339,7 @@
     };
     return loadCached(key, async function () {
       var roster = await getRoster();
-      var person = roster.byName.get(doctor);
-      if (person && person.dashboard_hidden) return toCSV([], spec.columns);
+      if (!roster.byName.has(doctor)) return toCSV([], spec.columns);
       return toCSV(applyRoster(await fetchAll(spec), roster), spec.columns);
     });
   }

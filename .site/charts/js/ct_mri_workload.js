@@ -198,7 +198,7 @@
         var cases = isProjectData
           ? reportCount + auditCount
           : parseFloat(cols[idxCases] || '0');
-        if (!doctor || isSummaryDoctor(doctor)) continue;
+        if (doctorOrder.indexOf(doctor) === -1 || isSummaryDoctor(doctor)) continue;
         if (!monthStr || isNaN(cases) || isNaN(reportCount) || isNaN(auditCount)) continue;
         var monthTs = toUTC(isProjectData || monthStr.length === 7 ? monthStr.slice(0, 7) + '-01' : monthStr);
         if (isNaN(monthTs)) continue;
@@ -241,10 +241,6 @@
       var otherDoctors = sortByHireDate(doctorOrder.filter(function (name) {
         return !isMainLevelDoctor(name) && shouldListDoctor(name);
       }));
-      var extraOthers = Object.keys(doctorSet).filter(function (d) {
-        return doctorOrder.indexOf(d) === -1;
-      }).sort(function (a, b) { return a.localeCompare(b, 'zh-CN'); });
-      otherDoctors = otherDoctors.concat(extraOthers);
       var doctorNames = listedDoctors.concat(otherDoctors);
 
       var months = Object.keys(monthSet).sort();

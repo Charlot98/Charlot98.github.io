@@ -17,7 +17,7 @@
       await loadScript(rootPath('js/supabase-config.js'));
       await loadScript(rootPath('js/supabase-client.js?v=20260912a'));
     }
-    if (!window.DashData) await loadScript(rootPath('js/data-source.js?v=20261218-ct-combined'));
+    if (!window.DashData) await loadScript(rootPath('js/data-source.js?v=20261218-physicians'));
   }
   async function guard() {
     try {
