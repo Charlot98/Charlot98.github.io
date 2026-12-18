@@ -18,7 +18,7 @@
       for (const { key } of SERIES) totals[key] += row[key];
       const total = row.reports + row.reviews;
       if (total > 0) {
-        points.push({ x, y: total, custom: { doctor: row.doctor, date: row.date, reports: row.reports, reviews: row.reviews } });
+        points.push({ x, y: total, z: row.reviews / total, custom: { doctor: row.doctor, date: row.date, reports: row.reports, reviews: row.reviews } });
       }
       doctorDays++;
       byX.set(x, totals);
@@ -104,17 +104,20 @@
     const xAxis = { type: tenure ? 'linear' : 'datetime', title: { text: axisLabel } };
     const yAxis = { min: 0, allowDecimals: false, title: { text: '份数' } };
     const scatter = Highcharts.chart('daily-scatter', {
-      chart: { type: 'scatter', zooming: { type: 'x' } },
-      title: { text: '报告与审核总数 · 日散点' },
+      chart: { type: 'bubble', zooming: { type: 'x' } },
+      title: { text: '报告与审核总数 · 日气泡（直径＝审核占比）' },
       xAxis, yAxis,
       tooltip: {
         formatter() {
           const { doctor, date, reports, reviews } = this.point.custom;
           return `${escapeText(doctor)} · ${formatDate(date)}${tenure ? ' · 入职 ' + formatX(this.x) : ''}` +
-            `<br>总数：<b>${this.y}</b><br>报告数：${reports}<br>审核数：${reviews}`;
+            `<br>总数：<b>${this.y}</b><br>报告数：${reports}<br>审核数：${reviews}` +
+            `<br>审核占比：${Math.round(this.point.z * 100)}%`;
         }
       },
-      plotOptions: { scatter: { marker: { radius: 3 }, turboThreshold: 0 } },
+      plotOptions: {
+        bubble: { minSize: 6, maxSize: 36, zMin: 0, zMax: 1, sizeBy: 'width', turboThreshold: 0 }
+      },
       series: [{ name: TOTAL.name, color: TOTAL.color, data: [] }]
     });
     const columns = Highcharts.chart('daily-columns', {
