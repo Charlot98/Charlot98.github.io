@@ -1,8 +1,8 @@
 (function () {
   const DAY = 86400000;
   const SERIES = [
-    { key: 'reports', name: '报告数', color: '#2679b8' },
-    { key: 'reviews', name: '审核数', color: '#d78923' }
+    { key: 'reviews', name: 'CT 审核总数', color: '#f59e0b' },
+    { key: 'reports', name: 'CT 报告总数', color: '#4a90d9' }
   ];
   const TOTAL = { name: '报告+审核总数', color: '#2679b8' };
   // Same selection order, threshold and palette as the CT monthly scatter plot.
@@ -27,26 +27,30 @@
   function chartData(rows, axis, doctors, min, max) {
     const selected = doctors instanceof Set ? doctors : doctors ? new Set([doctors]) : null;
     const points = [];
-    const byX = new Map();
+    const byDoctor = new Map();
+    if (selected && min <= max) {
+      for (const doctor of selected) byDoctor.set(doctor, { reports: 0, reviews: 0 });
+    }
     let doctorDays = 0;
     for (const row of rows) {
       const x = axis === 'tenure' ? row.tenure : row.date;
       if (!Number.isFinite(x) || (axis === 'tenure' && x < 0) || x < min || x > max) continue;
       if (selected && !selected.has(row.doctor)) continue;
-      const totals = byX.get(x) || { reports: 0, reviews: 0 };
+      const totals = byDoctor.get(row.doctor) || { reports: 0, reviews: 0 };
       for (const { key } of SERIES) totals[key] += row[key];
       const total = row.reports + row.reviews;
       if (total > 0) {
         points.push({ x, y: total, custom: { doctor: row.doctor, date: row.date, reports: row.reports, reviews: row.reviews } });
       }
       doctorDays++;
-      byX.set(x, totals);
+      byDoctor.set(row.doctor, totals);
     }
-    const values = [...byX].sort((a, b) => a[0] - b[0]);
+    const values = [...byDoctor].sort(([, a], [, b]) => (b.reports + b.reviews) - (a.reports + a.reviews));
     return {
       doctorDays,
       scatter: { ...TOTAL, data: points.sort((a, b) => a.x - b.x) },
-      columns: SERIES.map(series => ({ ...series, data: values.map(([x, totals]) => [x, totals[series.key]]) }))
+      categories: values.map(([doctor]) => doctor),
+      columns: SERIES.map(series => ({ ...series, data: values.map(([, totals]) => totals[series.key]) }))
     };
   }
 
@@ -176,10 +180,26 @@
     });
     const columns = Highcharts.chart('daily-columns', {
       chart: { type: 'column', zooming: { type: 'x' } },
-      title: { text: '报告数与审核数 · 日堆叠柱状' },
-      xAxis, yAxis,
-      tooltip: { shared: true, headerFormat: tenure ? '<b>入职 {point.key} 天</b><br/>' : '<b>{point.key:%Y-%m-%d}</b><br/>' },
-      plotOptions: { column: { stacking: 'normal', pointRange: tenure ? 1 : DAY } },
+      title: { text: 'CT 医师报告与审核总数' },
+      xAxis: { categories: [] },
+      yAxis: {
+        ...yAxis,
+        stackLabels: { enabled: true, style: { color: '#374151', fontSize: '10px', fontWeight: '600', textOutline: 'none' } }
+      },
+      tooltip: {
+        shared: true,
+        formatter() {
+          const lines = ['<b>' + escapeText(this.x) + '</b>'];
+          let total = 0;
+          for (const point of this.points) {
+            total += point.y;
+            lines.push(`<span style="color:${point.color}">●</span> ${point.series.name}：<b>${point.y}</b>`);
+          }
+          lines.push(`合计：<b>${total}</b>`);
+          return lines.join('<br>');
+        }
+      },
+      plotOptions: { column: { stacking: 'normal', borderWidth: 0, maxPointWidth: 72 } },
       series: SERIES.map(series => ({ name: series.name, color: series.color, data: [] }))
     });
     function render() {
@@ -193,6 +213,9 @@
         ? `院内及远程 CT · ${result.doctorDays} 条医师日记录 · 报告与审核分别计数`
         : '所选范围内无数据。';
       scatter.update({ series: scatterSeries(result.scatter, selected) }, false, true, false);
+      const range = tenure ? '入职 ' + start.value + '–' + end.value + ' 天' : start.value + ' 至 ' + end.value;
+      columns.setTitle({ text: 'CT 医师报告与审核总数' + (valid ? '（' + range + '）' : '') }, undefined, false);
+      columns.xAxis[0].setCategories(result.categories, false);
       SERIES.forEach((_, index) => columns.series[index].setData(result.columns[index].data, false));
       scatter.xAxis[0].setExtremes(null, null, false);
       columns.xAxis[0].setExtremes(null, null, false);
