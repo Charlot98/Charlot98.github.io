@@ -4,9 +4,10 @@
     { key: 'reports', name: '报告数', color: '#2679b8' },
     { key: 'reviews', name: '审核数', color: '#d78923' }
   ];
+  const TOTAL = { name: '报告+审核总数', color: '#2679b8' };
 
   function chartData(rows, axis, doctor, min, max) {
-    const points = { reports: [], reviews: [] };
+    const points = [];
     const byX = new Map();
     let doctorDays = 0;
     for (const row of rows) {
@@ -14,9 +15,10 @@
       if (!Number.isFinite(x) || (axis === 'tenure' && x < 0) || x < min || x > max) continue;
       if (doctor && row.doctor !== doctor) continue;
       const totals = byX.get(x) || { reports: 0, reviews: 0 };
-      for (const { key } of SERIES) {
-        totals[key] += row[key];
-        if (row[key] > 0) points[key].push({ x, y: row[key], custom: { doctor: row.doctor, date: row.date } });
+      for (const { key } of SERIES) totals[key] += row[key];
+      const total = row.reports + row.reviews;
+      if (total > 0) {
+        points.push({ x, y: total, custom: { doctor: row.doctor, date: row.date, reports: row.reports, reviews: row.reviews } });
       }
       doctorDays++;
       byX.set(x, totals);
@@ -24,7 +26,7 @@
     const values = [...byX].sort((a, b) => a[0] - b[0]);
     return {
       doctorDays,
-      scatter: SERIES.map(series => ({ ...series, data: points[series.key].sort((a, b) => a.x - b.x) })),
+      scatter: { ...TOTAL, data: points.sort((a, b) => a.x - b.x) },
       columns: SERIES.map(series => ({ ...series, data: values.map(([x, totals]) => [x, totals[series.key]]) }))
     };
   }
@@ -103,16 +105,17 @@
     const yAxis = { min: 0, allowDecimals: false, title: { text: '份数' } };
     const scatter = Highcharts.chart('daily-scatter', {
       chart: { type: 'scatter', zooming: { type: 'x' } },
-      title: { text: '报告数与审核数 · 日散点' },
+      title: { text: '报告与审核总数 · 日散点' },
       xAxis, yAxis,
       tooltip: {
         formatter() {
-          const { doctor, date } = this.point.custom;
-          return `${escapeText(doctor)} · ${formatDate(date)}${tenure ? ' · 入职 ' + formatX(this.x) : ''}<br>${this.series.name}：${this.y}`;
+          const { doctor, date, reports, reviews } = this.point.custom;
+          return `${escapeText(doctor)} · ${formatDate(date)}${tenure ? ' · 入职 ' + formatX(this.x) : ''}` +
+            `<br>总数：<b>${this.y}</b><br>报告数：${reports}<br>审核数：${reviews}`;
         }
       },
       plotOptions: { scatter: { marker: { radius: 3 }, turboThreshold: 0 } },
-      series: SERIES.map(series => ({ name: series.name, color: series.color, data: [] }))
+      series: [{ name: TOTAL.name, color: TOTAL.color, data: [] }]
     });
     const columns = Highcharts.chart('daily-columns', {
       chart: { type: 'column', zooming: { type: 'x' } },
@@ -131,10 +134,8 @@
       status.textContent = !valid ? '请选择有效范围，开始不能晚于结束。' : result.doctorDays
         ? `共 ${result.doctorDays} 条医师日记录；同一检查的报告与审核分别计数。`
         : '所选范围内无数据。';
-      SERIES.forEach((_, index) => {
-        scatter.series[index].setData(result.scatter[index].data, false);
-        columns.series[index].setData(result.columns[index].data, false);
-      });
+      scatter.series[0].setData(result.scatter.data, false);
+      SERIES.forEach((_, index) => columns.series[index].setData(result.columns[index].data, false));
       scatter.xAxis[0].setExtremes(null, null, false);
       columns.xAxis[0].setExtremes(null, null, false);
       scatter.redraw();
