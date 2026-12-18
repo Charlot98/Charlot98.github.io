@@ -11,6 +11,11 @@
 #filters select { min-width:0; cursor:pointer }
 #wait header { position:relative; text-align:center; margin:16px 16px 0 }
 #wait h1 { font-size:18px; margin:0 0 4px }
+#timing { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:6px; margin:8px 0 }
+#timing button,#timing select { font:inherit; font-size:14px; padding:4px 10px; cursor:pointer }
+#timing button { border:1px solid #d8dee8; border-radius:6px; color:#586578 }
+#timing button[aria-pressed=true] { background:#e9f4f9; border-color:#96c6d6; color:#00688b; font-weight:600 }
+#timing select { border:0; background-color:transparent; padding-right:20px }
 #wait small,#wait .note,#summary,#status,#more { color:#6b7280; font-size:13px }
 #wait #method,#wait #reset { font-size:13px; padding:2px 4px }
 #wait #method:hover,#wait #reset:hover,#wait summary:hover,#wait td button:hover {

@@ -9,15 +9,21 @@
     (sign && n >= .05 ? '+' : '') + (Math.abs(n) < .05 ? 0 : n).toFixed(1) + unit;
   const delta = (a, b) => a == null || b == null ? null : a - b;
   const relative = (a, b) => a == null || !b ? null : (a - b) / b * 100;
+  // Round interpolated half-seconds consistently after conversion from minutes.
+  const displaySeconds = minutes => Math.round(Math.abs(minutes) * 60 + 1e-8);
   const colors = ['#e75492','#2878cf'];
   const names = ['心超','腹超'];
   const daysCN = [...'一二三四五六日'].map(d => '周' + d);
   const limits = [30,60,90,120,150,180,210,240,Infinity];
   const binLabels = limits.map(m => m === Infinity ? '4h+' : m/60 + 'h');
+  const reportLimits = [0,1,3,5,10,15,30,60,Infinity];
+  const reportLabels = ['0秒','≤1','1–3','3–5','5–10','10–15','15–30','30–60','>60'];
+  let reporting = false;
 
-  function stats(values) {
+  function stats(values, report=reporting) {
     const n = values.length;
-    const bins = limits.map(() => 0);
+    const bounds = report ? reportLimits : limits;
+    const bins = bounds.map(() => 0);
     if (!n) return {n, bins};
     const a = values.slice().sort((x,y) => x-y);
     const quantile = p => {
@@ -29,14 +35,14 @@
       total += m;
       if (m <= 30) within30++;
       if (m > 60) over60++;
-      bins[limits.findIndex(limit => m <= limit)]++;
+      bins[bounds.findIndex(limit => m <= limit)]++;
     }
     const q1 = quantile(.25), q3 = quantile(.75), fence = 1.5 * (q3-q1);
     const low = a.find(v => v >= q1-fence);
     let last = n-1;
     while (a[last] > q3+fence) last--;
     return {n, bins, mean:total/n, median:quantile(.5), p90:quantile(.9),
-      within:within30*100/n, over:over60*100/n,
+      within:within30*100/n, over:over60*100/n, zero:a.filter(m=>m===0).length*100/n,
       max:a[n-1], q1, q3, low, high:a[last],
       outliers:a.filter(v => v < low || v > a[last])};
   }
@@ -50,6 +56,7 @@
       if (filter.weekday && filter.weekday !== (w < 5 ? 'work' : 'rest')) continue;
       for (const [hour, kind, doctor, urgent, seconds, n] of entries) {
         if (filter.doctor && +filter.doctor !== doctor) continue;
+        if (filter.positive && seconds === 0) continue;
         if (filter.urgent && +filter.urgent !== urgent) continue;
         if (filter.period && filter.period !== (hour < 12 ? 'am' : hour < 18 ? 'pm' : 'night')) continue;
         if (seconds > 86400 && !filter.long) { excluded += n; continue; }
@@ -62,7 +69,7 @@
   function summarize(rows) {
     const groups = [[],[],[]];
     for (const r of rows) for (let i=0;i<r.n;i++) groups[r.kind].push(r.minutes);
-    return groups.map(stats);
+    return groups.map(values=>stats(values));
   }
 
   function group(rows, key) {
@@ -96,7 +103,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {stats, select, summarize, timeline, delta, relative};
+    module.exports = {stats, select, summarize, timeline, delta, relative, displaySeconds};
     return;
   }
   const $ = id => document.getElementById(id);
@@ -159,11 +166,13 @@
   function distribution() {
     const pct = value('unit') === 'pct';
     chart('bins',{
-      legend:{enabled:true},xAxis:{categories:binLabels,labels:{step:1,autoRotation:[-45]}},
+      legend:{enabled:true},xAxis:{categories:reporting ? reportLabels : binLabels,labels:{step:1,autoRotation:[-45]}},
       yAxis:{labels:{format:pct?'{value}%':'{value}'}},
       tooltip:{formatter() {
         const i = this.points[0].point.index;
-        const range = i === 0 ? '≤ 0.5h' : i === limits.length - 1 ? '> 4h' :
+        const range = reporting ? (i===0 ? '0 秒' : i===8 ? '> 60 分钟' :
+          reportLimits[i-1]+' < 用时 ≤ '+reportLimits[i]+' 分钟') :
+          i === 0 ? '≤ 0.5h' : i === limits.length - 1 ? '> 4h' :
           binLabels[i-1] + ' < 等待 ≤ ' + binLabels[i];
         return '<b>' + range + '</b><br>' + this.points.map(p =>
           '<span style="color:' + p.color + '">●</span> ' + p.series.name + '：<b>' +
@@ -236,7 +245,7 @@
       const style = 'background:rgba('+color+','+(.07+.93*ratio)+');color:'+(ratio>.76?'white':'#101522');
       return '<td title="'+c.tip+'" style="'+style+'">'+(which==='gap' && c.n>=.5?'+':'')+Math.round(c.n)+'</td>';
     };
-    $('heat').innerHTML='<table><thead><tr><th>登记</th>'+daysCN.map(d=>'<th>'+d+'</th>').join('')+
+    $('heat').innerHTML='<table><thead><tr><th>'+(reporting?'检查':'登记')+'</th>'+daysCN.map(d=>'<th>'+d+'</th>').join('')+
       '</tr></thead><tbody>'+grid.map((row,i)=>'<tr><td>'+hourText(hours[i])+'</td>'+row.map(cell).join('')+'</tr>').join('')+'</tbody></table>';
   }
 
@@ -245,19 +254,20 @@
     const change = delta(diff==null?null:Math.abs(diff),prior==null?null:Math.abs(prior));
     const trend = change==null ? '上期不可比' : Math.abs(change)<.05 ? '差距持平' :
       '较上期'+(change>0?'扩大 ':'缩小 ')+fmt(Math.abs(change))+' 分钟';
-    const label = diff==null ? '缺少可比数据' : Math.abs(diff)<.05 ? '两者持平' : (diff>0?'心超':'腹超')+'等待更长';
+    const label = diff==null ? '缺少可比数据' : Math.abs(diff)<.05 ? '两者持平' : (diff>0?'心超':'腹超')+(reporting?'用时更长':'等待更长');
     const card = (title,number,unit,sub) => '<article>'+title+'<strong>'+number+
       '<span>'+unit+'</span></strong><small>'+sub+'</small></article>';
     $('cards').innerHTML = names.map((name,k)=>card(name+' · '+metricName(),fmt(totals[k][metric]),'分钟',
-      totals[k].n.toLocaleString()+' 例 · 超 60 分钟 '+fmt(totals[k].over,false,'%'))).join('')+
+      totals[k].n.toLocaleString()+' 例 · '+(reporting?'0 秒 '+fmt(totals[k].zero,false,'%'):'超 60 分钟 '+fmt(totals[k].over,false,'%')))).join('')+
       card('心超 − 腹超',fmt(diff,true),'分钟',trend)+card('相对差距',fmt(relative(a,b),true,'%'),'',label);
   }
 
   function comparison() {
     const fields = [['n','例数'],['mean','平均'],['median','中位数'],['p90','P90'],
       ['within','≤30 分钟'],['over','>60 分钟'],['max','最长']];
+    if (reporting) fields.splice(1,0,['zero','0 秒占比']);
     const rows = fields.map(([key,label])=>{
-      const pct = key==='within' || key==='over';
+      const pct = key==='within' || key==='over' || key==='zero';
       const [a,b] = totals.map(s=>s[key]);
       const show = n=>key==='n'?n:fmt(n,false,pct?'%':'');
       const diff = key==='n' ? a-b : fmt(delta(a,b),true,pct?' 个百分点':'');
@@ -268,13 +278,24 @@
   }
 
   function columns(label,s) {
-    return [label,s[0].n,s[1].n,s[0][metric],s[1][metric],gap(s),metric==='p90'?s[0].mean:s[0].p90,metric==='p90'?s[1].mean:s[1].p90,s[2].n];
+    const row=[label,s[0].n,s[1].n,s[0][metric],s[1][metric],gap(s),metric==='p90'?s[0].mean:s[0].p90,metric==='p90'?s[1].mean:s[1].p90,s[2].n];
+    if (reporting) row.push(s[0].zero,s[1].zero);
+    return row;
   }
-  function present(row) {
-    return row.map((v,i)=>i>=3 && i<=7 ? fmt(v,i===5) : v);
+  function present(row, csv=false) {
+    return row.map((v,i)=>{
+      if (i>=9) return fmt(v,false,'%');
+      if (i<3 || i>7) return v;
+      if (!reporting) return fmt(v,i===5);
+      if (v==null) return '—';
+      if (csv) return v.toFixed(3);
+      const seconds=displaySeconds(v);
+      const sign=i===5 && seconds ? (v<0?'−':'+') : '';
+      return sign+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+    });
   }
   function detail(t) {
-    $('detailTitle').textContent=t.label+' · 登记时段';
+    $('detailTitle').textContent=t.label+(reporting?' · 检查时段（分:秒）':' · 登记时段');
     const grouped=[...group(t.rows,r=>r.hour)].sort(([a],[b])=>a-b);
     const rows=grouped.map(([h,rs])=>present(columns(hourText(h),summarize(rs))));
     $('hours').innerHTML='<thead><tr>'+['时段',...headers.slice(1)].map(h=>'<th>'+h+'</th>').join('')+
@@ -288,6 +309,7 @@
     const suffix = metricName();
     headers=['日期','心超例数','腹超例数','心超'+suffix,'腹超'+suffix,'差距','心超 P90','腹超 P90','双项例数'];
     if (metric==='p90') headers.splice(6,2,'心超均值','腹超均值');
+    if (reporting) headers.push('心超零秒占比','腹超零秒占比');
     sorted=times.filter(t=>t.rows.length).map(t=>{
       const values=columns(t.label,t.stats);
       return {t,values};
@@ -302,11 +324,11 @@
         '<td class="'+(i===5 && values[i]!=null ? values[i]>0?'heart':values[i]<0?'abd':'':'')+'">'+v+'</td>').join('')+'</tr>').join('')+'</tbody>';
   }
   function download() {
-    const fields=[headers,...sorted.map(({values})=>present(values))];
+    const fields=[headers.map((h,i)=>reporting && i>=3 && i<=7 ? h+'（分钟）' : h),...sorted.map(({values})=>present(values,true))];
     const csv='\ufeff'+fields.map(row=>row.join(',')).join('\r\n');
     const link=document.createElement('a');
     link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
-    link.download='心腹超等待_'+value('start')+'_'+value('end')+'_'+metricName()+'.csv';
+    link.download=(reporting?'心腹超出报告用时_'+$('zeroMode').selectedOptions[0].text+'_':'心腹超等待_')+value('start')+'_'+value('end')+'_'+metricName()+'.csv';
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   }
@@ -314,6 +336,7 @@
   function render() {
     const filter = Object.fromEntries(['start','end','weekday','period','doctor','urgent'].map(k=>[k,value(k)]));
     filter.long=$('long').checked;
+    filter.positive=reporting && value('zeroMode')==='positive';
     const {start,end}=filter;
     const invalid = !start || !end || end<start || start<first || end>latest;
     $('graphs').hidden = $('cards').hidden = $('download').disabled = true;
@@ -337,7 +360,7 @@
     $('graphs').hidden = $('cards').hidden = $('download').disabled = false;
     const diff=gap(totals);
     const statement=diff==null?'缺少可比数据':Math.abs(diff)<.05?'心超与腹超持平':
-      (diff>0?'心超比腹超':'腹超比心超')+'多等 '+fmt(Math.abs(diff))+' 分钟';
+      (diff>0?'心超比腹超':'腹超比心超')+(reporting?'多用 ':'多等 ')+fmt(Math.abs(diff))+' 分钟';
     const filters=['weekday','period','doctor','urgent'].filter(id=>value(id)).map(id=>$(id).selectedOptions[0].text);
     if (filter.long) filters.push('含超过 24 小时');
     $('summary').textContent=[statement,...filters].join(' · ')+excluded;
@@ -364,42 +387,110 @@
     $('grain').value=key==='all'||key==='year'?'month':key==='90'?'week':'day';
   }
 
+  function activate(data, isReport) {
+    const dates=Object.keys(data.days).sort();
+    if (!dates.length) throw new Error('缺少统计数据');
+    dataset=data;
+    reporting=isReport;
+    first=dates[0];
+    latest=dates[dates.length-1];
+    $('coverage').textContent='数据截至 '+latest;
+    for (const id of ['start','end']) { $(id).min=first; $(id).max=latest; }
+    $('doctor').options.length=1;
+    $('doctor').hidden=!Object.keys(dataset.doctors).length;
+    Object.entries(dataset.doctors).sort((a,b)=>a[1].localeCompare(b[1],'zh')).forEach(([id,name])=>
+      $('doctor').add(new Option(name,id)));
+    $('waitMode').setAttribute('aria-pressed',String(!reporting));
+    $('reportMode').setAttribute('aria-pressed',String(reporting));
+    $('zeroMode').hidden=!reporting;
+    const stage=reporting?'出报告用时':'等待';
+    $('basis').textContent=reporting?'检查至报告（分钟）':'登记至检查记录（分钟）';
+    $('trendTitle').textContent=stage+'趋势';
+    $('gapTitle').textContent=stage+'差距（心超 − 腹超）';
+    $('binsTitle').textContent=stage+'分布'+(reporting?'（分钟）':'');
+    $('boxTitle').textContent=stage+'箱线图';
+    $('hourTitle').textContent=reporting?'检查时段':'登记时段';
+    $('period').setAttribute('aria-label',$('hourTitle').textContent);
+    $('volumeTitle').textContent='检查量与'+stage;
+    $('table').closest('section').querySelector('h2').textContent=reporting?'统计明细（分:秒）':'统计明细';
+    document.querySelectorAll('#contents a[href^="#chart-"] .nav-sidebar-text').forEach((el,i)=>{
+      el.textContent=document.querySelectorAll('#graphs h2')[i].textContent.split('（')[0];
+    });
+  }
+
+  function defaults() {
+    order=0;
+    direction=-1;
+    $('metric').value=reporting?'p90':'mean';
+    preset(reporting?'year':'30');
+  }
+
   async function init() {
     $('method').onclick=()=>$('info').showModal();
     await window.DashBootstrap;
     if (!await DashAuth.isAuthenticated()) return;
     const guest=await DashAuth.isGuest();
     const client=await DashAuth.getClient();
-    const [monthly, roster] = await Promise.all([
-      client.from('ultrasound_wait_monthly').select('stat_month,days')
-        .eq('scope',guest?'department':'staff').order('stat_month',{ascending:true}),
-      guest ? null : DashData.loadCSV('csv/doctor_list.csv')
-    ]);
-    if (monthly.error) throw monthly.error;
-    dataset={days:{},doctors:{}};
-    for (const row of monthly.data) Object.assign(dataset.days,row.days);
-    const dates=Object.keys(dataset.days).sort();
-    if (!dates.length) {
-      $('status').textContent='暂无超声等待统计。';
-      return;
+    const roster=guest?null:DashData.loadCSV('csv/doctor_list.csv');
+    async function loadData(report) {
+      const [monthly,peopleCSV]=await Promise.all([
+        client.from(report?'ultrasound_report_monthly':'ultrasound_wait_monthly')
+          .select('stat_month,days').eq('scope',guest?'department':'staff').order('stat_month',{ascending:true}),
+        roster
+      ]);
+      if (monthly.error) throw monthly.error;
+      const data={days:{},doctors:{}};
+      for (const row of monthly.data) Object.assign(data.days,row.days);
+      if (peopleCSV) {
+        const used=new Set();
+        for (const day of Object.values(data.days)) for (const row of day) used.add(row[2]);
+        const [header,...people]=parseCSV(peopleCSV);
+        const code=header.indexOf('医生编号'), name=header.indexOf('医生');
+        for (const person of people) {
+          const id=Number(person[code]);
+          if (id && used.has(id) && person[name]) data.doctors[id]=person[name];
+        }
+      }
+      return data;
     }
-    if (roster) {
-      const used=new Set();
-      for (const day of Object.values(dataset.days)) for (const row of day) used.add(row[2]);
-      const [header,...people]=parseCSV(roster);
-      const code=header.indexOf('医生编号'), name=header.indexOf('医生');
-      for (const person of people) {
-        const id=Number(person[code]);
-        if (id && used.has(id) && person[name]) dataset.doctors[id]=person[name];
+    const cache=[await loadData(false),null];
+    const states=[];
+    activate(cache[0],false);
+    async function switchMode(next) {
+      if (next===reporting) return;
+      $('waitMode').disabled=$('reportMode').disabled=true;
+      $('status').hidden=false;
+      $('status').textContent='正在加载…';
+      try {
+        const data=cache[+next] || await loadData(next);
+        if (!data || !Object.keys(data.days).length) throw new Error('缺少用时数据');
+        cache[+next]=data;
+        const fields=['start','end','grain','metric','doctor','period','weekday','urgent','unit','zeroMode','heatKind','volumeKind'];
+        states[+reporting]={values:fields.map(value),long:$('long').checked,
+          range:document.querySelector('#filters [data-range].active')?.dataset.range};
+        activate(data,next);
+        const saved=states[+next];
+        defaults();
+        if (saved) {
+          preset(saved.range);
+          fields.forEach((id,i)=>$(id).value=saved.values[i]);
+          $('long').checked=saved.long;
+        } else {
+          for (const id of fields.slice(4)) $(id).selectedIndex=0;
+          $('long').checked=false;
+        }
+        render();
+        $('status').hidden=true;
+      } catch(error) {
+        console.error(error);
+        $('status').textContent='切换失败，请重试。';
+      } finally {
+        $('waitMode').disabled=$('reportMode').disabled=false;
       }
     }
-    $('doctor').hidden=!Object.keys(dataset.doctors).length;
-    first=dates[0];
-    latest=dates[dates.length-1];
-    $('coverage').textContent='数据截至 '+latest;
-    for (const id of ['start','end']) { $(id).min=first; $(id).max=latest; }
-    Object.entries(dataset.doctors).sort((a,b)=>a[1].localeCompare(b[1],'zh')).forEach(([id,name])=>
-      $('doctor').add(new Option(name,id)));
+    $('waitMode').onclick=()=>switchMode(false);
+    $('reportMode').onclick=()=>switchMode(true);
+    $('zeroMode').onchange=render;
     $('table').onclick=e=>{
       const {sort,row}=e.target.dataset;
       if (sort!=null) {
@@ -422,8 +513,7 @@
       for (const el of $('board').querySelectorAll('select')) el.selectedIndex=0;
       $('long').checked=false;
       $('more').open=false;
-      order=0; direction=-1;
-      preset('30');
+      defaults();
       render();
     };
     $('unit').onchange=distribution;
@@ -435,8 +525,9 @@
       await Promise.allSettled([document.fonts.load('14px "Noto Serif SC"','心超腹超0123456789'),
                                 document.fonts.load('600 16px "Noto Serif SC"','等待趋势')]);
     }
-    preset('30');
+    defaults();
     render();
+    if (location.hash==='#report') await switchMode(true);
   }
   init().catch(error=>{
     console.error(error);

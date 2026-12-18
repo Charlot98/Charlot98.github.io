@@ -8,7 +8,7 @@
   <link rel="icon" href="statistics.png" type="image/png">
   <link rel="stylesheet" href="css/common.css">
   <link rel="stylesheet" href="css/vets.css">
-  <link rel="stylesheet" href="css/wait-compare.css">
+  <link rel="stylesheet" href="css/wait-compare.css?v=20261218-reports">
   <script src="js/auth.js?v=20261218-wait-route"></script>
   <script src="js/nav-items.js?v=20261218-wait-route"></script>
   <script src="js/nav-sidebar.js"></script>
@@ -35,13 +35,18 @@
         </span>
         <span class="range-field"><input type="date" id="start" aria-label="开始日期"> 至 <input type="date" id="end" aria-label="结束日期"></span>
         <select id="grain" aria-label="按日周月统计"><option value="day">按日</option><option value="week">按周</option><option value="month">按月</option></select>
-        <select id="metric" aria-label="等待指标"><option value="mean">平均值</option><option value="median">中位数</option><option value="p90">P90</option></select>
+        <select id="metric" aria-label="统计指标"><option value="mean">平均值</option><option value="median">中位数</option><option value="p90">P90</option></select>
         <button id="reset">重置</button>
         <button class="btn-export" id="download" disabled>导出 CSV</button>
       </div>
       <header>
-        <h1 class="page-title">心超与腹超等待对比</h1>
-        <div class="note">登记至检查记录（分钟） · <span id="coverage"></span> <button id="method">统计口径</button></div>
+        <h1 class="page-title">心超与腹超对比</h1>
+        <div id="timing" role="group" aria-label="统计阶段">
+          <button id="waitMode" aria-pressed="true">等待时长</button>
+          <button id="reportMode" aria-pressed="false">出报告用时</button>
+          <select id="zeroMode" aria-label="零秒记录" hidden><option value="">含 0 秒</option><option value="positive">仅正用时</option></select>
+        </div>
+        <div class="note"><span id="basis">登记至检查记录（分钟）</span> · <span id="coverage"></span> <button id="method">统计口径</button></div>
         <details id="more"><summary>更多筛选</summary>
           <div class="filters">
             <select id="weekday" aria-label="工作日或周末"><option value="">全部日期类型</option><option value="work">周一至周五</option><option value="rest">周末</option></select>
@@ -56,19 +61,19 @@
       <div id="cards"></div>
       <div id="graphs">
         <section>
-          <div class="heading"><h2>等待趋势</h2></div>
+          <div class="heading"><h2 id="trendTitle">等待趋势</h2></div>
           <div id="trend" class="plot"></div>
-          <div class="heading"><h2>等待差距（心超 − 腹超）</h2></div>
+          <div class="heading"><h2 id="gapTitle">等待差距（心超 − 腹超）</h2></div>
           <div id="gap" class="plot"></div>
         </section>
         <div class="pair">
-          <section><div class="heading"><h2>等待分布</h2><select id="unit" aria-label="分布单位"><option value="pct">占比</option><option value="n">例数</option></select></div>
+          <section><div class="heading"><h2 id="binsTitle">等待分布</h2><select id="unit" aria-label="分布单位"><option value="pct">占比</option><option value="n">例数</option></select></div>
             <div id="bins" class="plot"></div></section>
-          <section><div class="heading"><h2>等待箱线图</h2><small>箱内为中间 50%</small></div>
+          <section><div class="heading"><h2 id="boxTitle">等待箱线图</h2><small>箱内为中间 50%</small></div>
             <div id="box" class="plot"></div></section>
-          <section><div class="heading"><h2>登记时段</h2><select id="heatKind" aria-label="热力图项目"><option value="gap">差距</option><option value="0">心超</option><option value="1">腹超</option></select></div>
+          <section><div class="heading"><h2 id="hourTitle">登记时段</h2><select id="heatKind" aria-label="热力图项目"><option value="gap">差距</option><option value="0">心超</option><option value="1">腹超</option></select></div>
             <div id="heat"></div></section>
-          <section><div class="heading"><h2>检查量与等待</h2><select id="volumeKind" aria-label="检查量项目"><option value="0">心超</option><option value="1">腹超</option></select></div>
+          <section><div class="heading"><h2 id="volumeTitle">检查量与等待</h2><select id="volumeKind" aria-label="检查量项目"><option value="0">心超</option><option value="1">腹超</option></select></div>
             <div id="volume" class="plot"></div></section>
         </div>
         <section><div class="heading"><h2>指标对比</h2><small id="combined"></small></div>
@@ -79,7 +84,8 @@
     </div>
     <dialog id="info"><form method="dialog"><button aria-label="关闭">×</button></form>
       <h2>统计口径</h2>
-      <p>按登记日归组，检查日期与检查时间合成终点。检查记录可能与报告同时写入，不能确认实际开检时刻。</p>
+      <p>等待时长按登记日统计，从登记到检查。出报告用时按检查日统计，从检查到报告。两者均无法单独测量扫查时长。</p>
+      <p>出报告统计从 2026 年起。2025 年缺少独立检查时间。0 秒表示检查与报告时间相同，选择“仅正用时”可排除这些记录。P90 为约 90% 的记录未超过的时长。</p>
       <p>腹超含腹腔套餐、胃肠、消化、泌尿、生殖及腹部单器官检查。单独取样、排空和 FAST 不计。共用时间的心腹双项单列。</p>
       <p>负值、缺时、未检查及取消记录不计，超过 24 小时可选纳入。P90 为第 90 百分位。分布区间含上限。</p>
       <p>时段按 12 时、18 时划分。急诊按科室或项目名称标记。个人筛选按报告医师，科室汇总保留历史检查。</p>
@@ -91,6 +97,6 @@
     </dialog>
   </main>
   <!-- report -->
-  <script src="js/wait-compare.js?v=20261218-half-hour"></script>
+  <script src="js/wait-compare.js?v=20261218-reports"></script>
 </body>
 </html>
