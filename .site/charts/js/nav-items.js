@@ -10,7 +10,7 @@ window.NAV_SECTIONS = [
       { href: 'pages/ultrasound/echo_species.html', cat: '病例', text: '心超病例统计' },
       { href: 'pages/ultrasound/project_stats.html', cat: '项目', text: '报告与审核统计' },
       { href: 'pages/ultrasound/time.html', cat: '病例', text: '交单及等待时长' },
-      { href: 'pages/ultrasound/wait-compare.html', cat: '病例', text: '心超与腹超等待对比' },
+      { href: 'pages/ultrasound/wait-compare/', cat: '病例', text: '心超与腹超等待对比' },
       { href: 'pages/ultrasound/weekend.html', cat: '病例', text: '各星期病例数' },
       { href: 'pages/ultrasound/weekend2.html', cat: '病例', text: '各星期等待时长' }
     ]

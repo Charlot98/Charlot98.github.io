@@ -1,12 +1,16 @@
 (function () {
   function $(id) { return document.getElementById(id); }
   function setError(message) { $('error').textContent = message || ''; }
-  function go(url) { window.location.replace(url); }
+  function go() {
+    const next = new URLSearchParams(window.location.search).get('next');
+    const target = next === 'wait-compare' ? 'pages/ultrasound/wait-compare/' : 'index.html';
+    window.location.replace(DashAuth.rootPath(target));
+  }
 
   async function boot() {
     try {
       if (await DashAuth.isAuthenticated()) {
-        go(DashAuth.rootPath('index.html'));
+        go();
         return;
       }
     } catch (error) {
@@ -23,7 +27,7 @@
     $('login-btn').disabled = true;
     try {
       await DashAuth.login($('username').value, $('password').value);
-      go(DashAuth.rootPath('index.html'));
+      go();
     } catch (error) {
       $('login-btn').disabled = false;
       setError(error && error.message ? error.message : '登录失败');
@@ -35,7 +39,7 @@
     $('guest-btn').disabled = true;
     try {
       await DashAuth.loginAsGuest();
-      go(DashAuth.rootPath('index.html'));
+      go();
     } catch (error) {
       $('guest-btn').disabled = false;
       setError(error && error.message ? error.message : '游客访问失败');

@@ -23,7 +23,11 @@
     try {
       await ensureSupabase();
       if (!await DashAuth.isAuthenticated()) {
-        window.location.replace(DashAuth.loginPageUrl());
+        var login = new URL(DashAuth.loginPageUrl());
+        if (/\/pages\/ultrasound\/wait-compare\/(?:index\.html)?$/.test(location.pathname)) {
+          login.searchParams.set('next', 'wait-compare');
+        }
+        window.location.replace(login.href);
         return;
       }
       authReady = true;
