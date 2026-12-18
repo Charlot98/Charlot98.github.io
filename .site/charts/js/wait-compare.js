@@ -355,8 +355,7 @@
     totals=summarize(selected);
     const excluded=result.excluded?' · 已排除超过 24 小时 '+result.excluded+' 例':'';
     if (!selected.length) {
-      $('summary').textContent=reporting && start>='2025-01-01' && end<='2025-12-31'
-        ? '2025 年缺少独立检查时间，无法计算出报告用时。' : '当前条件下暂无记录'+excluded;
+      $('summary').textContent='当前条件下暂无记录'+excluded;
       return;
     }
     const days=1+(Date.parse(end)-Date.parse(start))/DAY;
@@ -369,7 +368,6 @@
       (diff>0?'心超比腹超':'腹超比心超')+(reporting?'多用 ':'多等 ')+fmt(Math.abs(diff))+' 分钟';
     const filters=['weekday','period','doctor','urgent'].filter(id=>value(id)).map(id=>$(id).selectedOptions[0].text);
     if (filter.long) filters.push('含超过 24 小时');
-    if (reporting && start<='2025-12-31' && end>='2025-01-01') filters.push('2025 年缺少独立检查时间，未计入');
     $('summary').textContent=[statement,...filters].join(' · ')+excluded;
     cards(previous);
     timeCharts();
