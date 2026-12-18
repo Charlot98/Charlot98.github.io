@@ -101,7 +101,7 @@
     return labelEl;
   }
 
-  loadCSV('csv/doctor_list.csv', function (listCsv) {
+  loadCSV(label === 'CT' ? 'csv/ct_doctor_list.csv' : 'csv/doctor_list.csv', function (listCsv) {
     var doctorOrder = [];
     var doctorLevelMap = {};
     var doctorHireDate = {};

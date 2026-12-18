@@ -174,7 +174,7 @@
     });
   }
 
-  loadCSV('csv/doctor_list.csv', function (listCsv) {
+  loadCSV('csv/ct_doctor_list.csv', function (listCsv) {
     var listRows = parseCSV(listCsv);
     var doctorOrder = [];
     var doctorLevelMap = {};
@@ -229,7 +229,6 @@
       }
 
       var rawRows = [];
-      var doctorSet = {};
       var monthSet = {};
 
       for (var i = 1; i < table.length; i++) {
@@ -238,14 +237,13 @@
         var doctor = String(row[doctorIndex] || '').trim();
         var month = String(row[monthIndex] || '').trim();
         if (!doctor || !month || PROJECTS.indexOf(project) === -1) continue;
-        if (EXCLUDED_DOCTORS[doctor]) continue;
+        if (!Object.prototype.hasOwnProperty.call(doctorLevelMap, doctor)) continue;
 
         var level = levelIndex >= 0
           ? String(row[levelIndex] || '').trim()
           : '';
         // 以医生列表等级为准（如康博 → 其它）
         level = normalizeLevel(doctorLevelMap[doctor] || level);
-        doctorSet[doctor] = true;
         doctorLevelMap[doctor] = level;
         monthSet[month] = true;
         rawRows.push({
@@ -266,11 +264,6 @@
       });
       var otherDoctors = doctorOrder.filter(function (d) {
         return !VALID_LEVELS[getDoctorLevel(d)];
-      });
-      Object.keys(doctorSet).forEach(function (d) {
-        if (doctorOrder.indexOf(d) === -1 && !EXCLUDED_DOCTORS[d]) {
-          otherDoctors.push(d);
-        }
       });
       var doctorNames = listedDoctors.concat(otherDoctors);
 

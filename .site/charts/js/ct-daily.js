@@ -12,7 +12,7 @@
     '#434348', '#91e8e1', '#e4d354', '#7f7f7f', '#f15c80', '#2e7d32'
   ];
 
-  function bubbleSeries(scatter, selected) {
+  function scatterSeries(scatter, selected) {
     if (!scatter.data.length || selected.size >= 18) {
       return [{ ...scatter, showInLegend: false, visible: true }];
     }
@@ -37,7 +37,7 @@
       for (const { key } of SERIES) totals[key] += row[key];
       const total = row.reports + row.reviews;
       if (total > 0) {
-        points.push({ x, y: total, z: row.reviews / total, custom: { doctor: row.doctor, date: row.date, reports: row.reports, reviews: row.reviews } });
+        points.push({ x, y: total, custom: { doctor: row.doctor, date: row.date, reports: row.reports, reviews: row.reviews } });
       }
       doctorDays++;
       byX.set(x, totals);
@@ -68,7 +68,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { chartData, doctorGroups, bubbleSeries, DAY };
+    module.exports = { chartData, doctorGroups, scatterSeries, DAY };
     return;
   }
 
@@ -97,7 +97,7 @@
 
     await window.DashBootstrap;
     const [rosterCSV, dailyCSV] = await Promise.all([
-      DashData.loadCSV('csv/doctor_list.csv'),
+      DashData.loadCSV('csv/ct_doctor_list.csv'),
       DashData.loadCSV('csv/ct_doctor_daily.csv')
     ]);
     const roster = new Map(records(rosterCSV).map(row => [row['医生'], row]));
@@ -158,20 +158,19 @@
     const xAxis = { type: tenure ? 'linear' : 'datetime', title: { text: axisLabel } };
     const yAxis = { min: 0, allowDecimals: false, title: { text: '份数' } };
     const scatter = Highcharts.chart('daily-scatter', {
-      chart: { type: 'bubble', zooming: { type: 'x' } },
-      title: { text: '报告与审核总数 · 日气泡（直径＝审核占比）' },
+      chart: { type: 'scatter', zooming: { type: 'x' } },
+      title: { text: '当日报告与审核总数' },
       legend: { layout: 'horizontal', align: 'center', verticalAlign: 'top' },
       xAxis, yAxis,
       tooltip: {
         formatter() {
           const { doctor, date, reports, reviews } = this.point.custom;
           return `${escapeText(doctor)} · ${formatDate(date)}${tenure ? ' · 入职 ' + formatX(this.x) : ''}` +
-            `<br>总数：<b>${this.y}</b><br>报告数：${reports}<br>审核数：${reviews}` +
-            `<br>审核占比：${Math.round(this.point.z * 100)}%`;
+            `<br>总数：<b>${this.y}</b><br>报告数：${reports}<br>审核数：${reviews}`;
         }
       },
       plotOptions: {
-        bubble: { minSize: 6, maxSize: 36, zMin: 0, zMax: 1, sizeBy: 'width', turboThreshold: 0 }
+        scatter: { marker: { radius: 4, symbol: 'circle' }, turboThreshold: 0 }
       },
       series: []
     });
@@ -193,7 +192,7 @@
       status.textContent = !valid ? '请选择有效范围，开始不能晚于结束。' : result.doctorDays
         ? `院内及远程 CT · ${result.doctorDays} 条医师日记录 · 报告与审核分别计数`
         : '所选范围内无数据。';
-      scatter.update({ series: bubbleSeries(result.scatter, selected) }, false, true, false);
+      scatter.update({ series: scatterSeries(result.scatter, selected) }, false, true, false);
       SERIES.forEach((_, index) => columns.series[index].setData(result.columns[index].data, false));
       scatter.xAxis[0].setExtremes(null, null, false);
       columns.xAxis[0].setExtremes(null, null, false);

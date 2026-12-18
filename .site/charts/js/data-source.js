@@ -1,5 +1,5 @@
 (function (global) {
-  var CACHE_PREFIX = 'vetvault:v5.2:physicians-v1:';
+  var CACHE_PREFIX = 'vetvault:v5.2:physicians-v2:';
   var CACHE_TTL_MS = 15 * 60 * 1000;
   var CACHE_MAX_ENTRY_CHARS = 1500000;
   var CACHE_MAX_TOTAL_CHARS = 3000000;
@@ -158,7 +158,8 @@
       if (spec.afterMonth) query = query.gt('stat_month', spec.afterMonth);
       if (spec.projectName) query = query.eq('project_name', spec.projectName);
       if (spec.order) query = query.order(spec.order, { ascending: true });
-      if (spec.table !== 'doctors') query = query.order('id', { ascending: true });
+      if (spec.table === 'charts_ct_roster') query = query.order('doctor_name', { ascending: true });
+      else if (spec.table !== 'doctors') query = query.order('id', { ascending: true });
       stats.pageRequests += 1;
       return query;
     }
@@ -206,10 +207,11 @@
       stat_date: '日期', day_type: '日期性质', bucket_label: bucketLabel, case_count: countLabel
     }};
   }
-  var rosterPromise;
-  function getRoster() {
-    if (!rosterPromise) {
-      rosterPromise = fetchAll(rosterSpec).then(function (rows) {
+  var rosterPromises = {};
+  function getRoster(key) {
+    var table = key && key.startsWith('csv/ct_') ? 'charts_ct_roster' : 'doctors';
+    if (!rosterPromises[table]) {
+      rosterPromises[table] = fetchAll(Object.assign({}, rosterSpec, { table: table })).then(function (rows) {
         rows = rows.filter(function (person) {
           return person.doctor_type === '医师' && !person.dashboard_hidden &&
             person.doctor_level !== '不显示' && person.doctor_name && person.doctor_name.trim();
@@ -219,11 +221,11 @@
           byName: new Map(rows.map(function (row) { return [row.doctor_name.trim(), row]; }))
         };
       }).catch(function (error) {
-        rosterPromise = null;
+        delete rosterPromises[table];
         throw error;
       });
     }
-    return rosterPromise;
+    return rosterPromises[table];
   }
   function applyRoster(rows, roster) {
     return rows.filter(function (row) {
@@ -254,8 +256,8 @@
     upperLabel.before(label);
   }
   async function loadFresh(key) {
-    if (key === 'csv/doctor_list.csv') {
-      var roster = await getRoster();
+    if (key === 'csv/doctor_list.csv' || key === 'csv/ct_doctor_list.csv') {
+      var roster = await getRoster(key);
       var columns = Object.assign({}, rosterSpec.columns);
       delete columns.dashboard_hidden;
       return toCSV(roster.rows, columns);
@@ -281,7 +283,7 @@
     if (!spec) throw new Error('未配置Supabase数据源：' + key);
     var [rows, activeRoster] = await Promise.all([
       fetchAll(spec),
-      spec.columns.doctor_name ? getRoster() : null
+      spec.columns.doctor_name ? getRoster(key) : null
     ]);
     if (spec.table === 'modality_monthly_workload' && rows.length) {
       var modality = spec.filter[1];
@@ -320,7 +322,7 @@
 
   function load(path) {
     var key = cleanPath(path);
-    if (key === 'csv/doctor_list.csv') ensureDeputyLevelFilter();
+    if (key === 'csv/doctor_list.csv' || key === 'csv/ct_doctor_list.csv') ensureDeputyLevelFilter();
     return loadCached(key, function () { return loadFresh(key); });
   }
 
