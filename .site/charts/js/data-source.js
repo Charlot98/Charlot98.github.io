@@ -1,5 +1,5 @@
 (function (global) {
-  var CACHE_PREFIX = 'vetvault:v5.2:roster-v2:';
+  var CACHE_PREFIX = 'vetvault:v5.2:ct-combined-v1:';
   var CACHE_TTL_MS = 15 * 60 * 1000;
   var CACHE_MAX_ENTRY_CHARS = 1500000;
   var CACHE_MAX_TOTAL_CHARS = 3000000;
@@ -26,9 +26,11 @@
     'csv/ct_doctor_daily.csv': { table: 'ct_doctor_daily_stats', order: 'stat_date', columns: {
       stat_date: '日期', doctor_name: '医生', report_count: '报告数量', review_count: '审核数量'
     }},
-    'csv/ct_doctor_workload.csv': { table: 'modality_monthly_workload', filter: ['modality', 'ct'], order: 'stat_month', columns: {
-      stat_month: '按月统计', doctor_name: '医生', report_count: '撰写报告份数', report_part_count: '撰写报告部位数',
-      review_count: '审核报告份数', review_part_count: '审核报告部位数', case_count: '病例数'
+    // Same source as CT project totals. These already include remote exams.
+    'csv/ct_doctor_workload.csv': { table: 'project_doctor_monthly', filter: ['modality', 'ct'],
+      projectName: 'CT报告、审核总数', order: 'stat_month', columns: {
+      stat_month: '按月统计', doctor_name: '医生', report_count: '撰写报告份数',
+      review_count: '审核报告份数', total_count: '报告与审核总数'
     }},
     'csv/mri_doctor_workload.csv': { table: 'modality_monthly_workload', filter: ['modality', 'mri'], order: 'stat_month', columns: {
       stat_month: '按月统计', doctor_name: '医生', report_count: '撰写报告份数', report_part_count: '撰写报告部位数',

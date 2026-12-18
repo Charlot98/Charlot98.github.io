@@ -6,14 +6,15 @@
   ];
   const TOTAL = { name: '报告+审核总数', color: '#2679b8' };
 
-  function chartData(rows, axis, doctor, min, max) {
+  function chartData(rows, axis, doctors, min, max) {
+    const selected = doctors instanceof Set ? doctors : doctors ? new Set([doctors]) : null;
     const points = [];
     const byX = new Map();
     let doctorDays = 0;
     for (const row of rows) {
       const x = axis === 'tenure' ? row.tenure : row.date;
       if (!Number.isFinite(x) || (axis === 'tenure' && x < 0) || x < min || x > max) continue;
-      if (doctor && row.doctor !== doctor) continue;
+      if (selected && !selected.has(row.doctor)) continue;
       const totals = byX.get(x) || { reports: 0, reviews: 0 };
       for (const { key } of SERIES) totals[key] += row[key];
       const total = row.reports + row.reviews;
@@ -31,8 +32,28 @@
     };
   }
 
+  function doctorGroups(roster, points) {
+    const seen = new Set(points.map(row => row.doctor));
+    const regular = new Set(['预备','初级','中级','副高级','高级']);
+    const groups = { main: [], other: [] };
+    for (const [name, person] of roster) {
+      const level = person['等级'];
+      if (!name || (level !== '预备' && level !== '初级' && !seen.has(name))) continue;
+      const group = regular.has(level) ? 'main' : 'other';
+      groups[group].push({name, level:group === 'main' ? level : '其它', hire:Date.parse(person['入职时间'])});
+    }
+    for (const group of Object.values(groups)) {
+      group.sort((a,b) => Number.isFinite(a.hire) && Number.isFinite(b.hire) ? a.hire - b.hire :
+        Number.isFinite(a.hire) ? -1 : Number.isFinite(b.hire) ? 1 : a.name.localeCompare(b.name,'zh-CN'));
+    }
+    for (const name of [...seen].sort((a,b)=>a.localeCompare(b,'zh-CN'))) {
+      if (!roster.has(name)) groups.other.push({name, level:'其它'});
+    }
+    return groups;
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { chartData, DAY };
+    module.exports = { chartData, doctorGroups, DAY };
     return;
   }
 
@@ -49,7 +70,7 @@
     const title = 'CT 日报告与审核数（' + (tenure ? '入职时长' : '正常日期') + '）';
     const start = document.getElementById('daily-start');
     const end = document.getElementById('daily-end');
-    const select = document.getElementById('daily-doctor');
+    const list = document.getElementById('doctor-checkboxes');
     const status = document.getElementById('daily-status');
     document.title = title;
     document.getElementById('daily-title').textContent = title;
@@ -92,14 +113,32 @@
     start.max = end.max = inputValue(max);
     start.value = inputValue(tenure ? min : Math.max(min, max - 29 * DAY));
     end.value = inputValue(tenure ? Math.min(max, min + 365) : max);
-    [...new Set(points.map(row => row.doctor))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
-      .forEach(name => {
-        const level = roster.get(name)?.['等级'];
-        const option = document.createElement('option');
-        option.value = name;
-        option.textContent = level ? `${name}（${level}）` : name;
-        select.append(option);
-      });
+    const levels = [...document.querySelectorAll('.level-filter')];
+    const choices = [];
+    for (const [group, people] of Object.entries(doctorGroups(roster, points))) {
+      if (!people.length) continue;
+      const row = document.createElement('div');
+      row.className = 'doctor-checkbox-list-' + group;
+      if (group === 'other') {
+        const heading = document.createElement('div');
+        heading.className = 'doctor-checkbox-other-title';
+        heading.textContent = '其它';
+        row.append(heading);
+      }
+      for (const {name, level} of people) {
+        const label = document.createElement('label');
+        label.className = 'doctor-checkbox-label';
+        const input = document.createElement('input');
+        input.type = 'checkbox';
+        input.className = 'doctor-filter';
+        input.dataset.level = level;
+        input.value = name;
+        label.append(input, name);
+        choices.push(input);
+        row.append(label);
+      }
+      list.append(row);
+    }
 
     const xAxis = { type: tenure ? 'linear' : 'datetime', title: { text: axisLabel } };
     const yAxis = { min: 0, allowDecimals: false, title: { text: '份数' } };
@@ -133,9 +172,10 @@
       const endValue = end.valueAsNumber;
       const valid = start.checkValidity() && end.checkValidity() &&
         Number.isFinite(startValue) && Number.isFinite(endValue) && startValue <= endValue;
-      const result = chartData(points, axis, select.value, valid ? startValue : Infinity, endValue);
+      const selected = new Set(choices.filter(c => c.checked).map(c => c.value));
+      const result = chartData(points, axis, selected, valid ? startValue : Infinity, endValue);
       status.textContent = !valid ? '请选择有效范围，开始不能晚于结束。' : result.doctorDays
-        ? `共 ${result.doctorDays} 条医师日记录；同一检查的报告与审核分别计数。`
+        ? `院内及远程 CT · ${result.doctorDays} 条医师日记录 · 报告与审核分别计数`
         : '所选范围内无数据。';
       scatter.series[0].setData(result.scatter.data, false);
       SERIES.forEach((_, index) => columns.series[index].setData(result.columns[index].data, false));
@@ -144,13 +184,32 @@
       scatter.redraw();
       columns.redraw();
     }
-    [start, end, select].forEach(field => field.addEventListener('change', render));
+    const toggle = initDoctorSelectionToggle({
+      button: document.getElementById('doctor-select-all'),
+      getCheckboxes: () => choices.filter(c => c.dataset.level !== '其它'),
+      selectAll() {
+        levels.forEach(c => { if (c.value !== '其它') c.checked = true; });
+        applyLevels();
+      },
+      clear() {
+        levels.forEach(c => { c.checked = false; });
+        applyLevels();
+      }
+    });
+    function applyLevels() {
+      const selected = new Set(levels.filter(c => c.checked).map(c => c.value));
+      choices.forEach(c => { c.checked = selected.has(c.dataset.level); });
+      toggle.update();
+      render();
+    }
+    levels.forEach(c => c.addEventListener('change', applyLevels));
+    [start, end, list].forEach(field => field.addEventListener('change', render));
     document.getElementById('daily-reset').addEventListener('click', () => {
       start.value = inputValue(min);
       end.value = inputValue(max);
       render();
     });
-    render();
+    applyLevels();
   }
   main().catch(error => {
     console.error(error);

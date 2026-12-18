@@ -157,6 +157,7 @@
       var idxMonth = header.indexOf(isProjectData ? '年月' : '按月统计');
       var idxDoctor = header.indexOf('医生');
       var idxCases = header.indexOf(isProjectData ? '总数量' : '病例数');
+      if (label === 'CT' && idxCases < 0) idxCases = header.indexOf('报告与审核总数');
       var idxProject = header.indexOf('MRI项目');
       var idxReport = header.indexOf(isProjectData ? '报告数量' : '撰写报告份数');
       var idxAudit = header.indexOf(isProjectData ? '审核数量' : '审核报告份数');
@@ -199,7 +200,7 @@
           : parseFloat(cols[idxCases] || '0');
         if (!doctor || isSummaryDoctor(doctor)) continue;
         if (!monthStr || isNaN(cases) || isNaN(reportCount) || isNaN(auditCount)) continue;
-        var monthTs = toUTC(isProjectData ? monthStr.slice(0, 7) + '-01' : monthStr);
+        var monthTs = toUTC(isProjectData || monthStr.length === 7 ? monthStr.slice(0, 7) + '-01' : monthStr);
         if (isNaN(monthTs)) continue;
         var monthKey = monthStr.slice(0, 7);
         var tenure = calcTenureDays(doctor, monthTs);
@@ -331,7 +332,7 @@
         var monthRange = getMonthRange();
         var tenureRange = getTenureRange();
         return allPoints.filter(function (p) {
-          if (!hasHireDate(p.name)) return false;
+          if ((useTenure || label !== 'CT') && !hasHireDate(p.name)) return false;
           if (useTenure && (isNaN(p.tenure) || p.tenure < 0)) return false;
           if (selectedDoctors.indexOf(p.name) === -1) return false;
           if (useTenure) {
@@ -403,7 +404,7 @@
           chart: { type: 'scatter', zoomType: useTenure ? 'xy' : 'x' },
           title: {
             text: label + (useTenure
-              ? ' 医生病例数散点图（入职时长）'
+              ? (stackReportAudit ? ' 医生月度报告及审核数散点图（入职时长）' : ' 医生病例数散点图（入职时长）')
               : stackReportAudit
                 ? ' 医生月度报告及审核数散点图'
                 : ' 医生月度病例数散点图')
@@ -494,7 +495,7 @@
           chart: { type: 'column' },
           title: {
             text: stackReportAudit
-              ? label + ' 医生报告及审核数（' + monthRange.startMonth + ' ~ ' + monthRange.endMonth + '）'
+              ? label + ' 医生报告及审核数（' + (useTenure ? '入职时长 · ' + tenureRange.label : monthRange.startMonth + ' ~ ' + monthRange.endMonth) + '）'
               : useTenure
               ? label + ' 医生病例数汇总（' +
                 (tenureRange.label === '全部' ? '全部入职时长' : '入职 ' + tenureRange.label + '内') + '）'
@@ -584,7 +585,7 @@
           var tenureRange = getTenureRange();
           var filtered = rawRows.filter(function (r) {
             if (selectedDoctors.indexOf(r.doctor) === -1) return false;
-            if (!hasHireDate(r.doctor)) return false;
+            if ((useTenure || label !== 'CT') && !hasHireDate(r.doctor)) return false;
             if (useTenure) {
               if (r.tenure == null || isNaN(r.tenure)) return false;
               return r.tenure >= tenureRange.minDays && r.tenure <= tenureRange.maxDays;
