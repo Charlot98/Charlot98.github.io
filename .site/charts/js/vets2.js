@@ -116,7 +116,7 @@ loadCSV('csv/doctor_list.csv', function (listCsv) {
     }
     rawRows.push({ cols: cols, _tenure: tenure });
   }
-  var MAIN_LEVELS = { '预备': true, '初级': true, '中级': true, '高级': true };
+  var MAIN_LEVELS = { '预备': true, '初级': true, '中级': true, '副高级': true, '高级': true };
   function getDoctorLevel(name) {
     return doctorLevelMap[name] || '其它';
   }

@@ -221,7 +221,7 @@
         rawRows.push({ cols: cols, monthKey: monthKey, doctor: doctor, tenure: tenure });
       }
 
-      var MAIN_LEVELS = { '预备': true, '初级': true, '中级': true, '高级': true };
+      var MAIN_LEVELS = { '预备': true, '初级': true, '中级': true, '副高级': true, '高级': true };
 
       function isMainLevelDoctor(name) {
         return !!MAIN_LEVELS[getDoctorLevel(name)];

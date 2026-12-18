@@ -90,7 +90,7 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
     endSel.value = months[months.length - 1];
   }
 
-  var order = ['预备', '初级', '中级', '高级'];
+  var order = ['预备', '初级', '中级', '副高级', '高级'];
   function buildSeriesFromMap(map) {
     var result = [];
     order.forEach(function (lvl) {

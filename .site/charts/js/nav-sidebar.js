@@ -64,10 +64,16 @@
     var container = document.querySelector('.nav-sidebar-more[data-nav-auto]');
     if (!sections || !container) return;
 
-    var activePath = new URL(location.href).pathname.replace(/\/+$/, '').toLowerCase();
+    var activeUrl = new URL(location.href);
+    var activePath = activeUrl.pathname.replace(/\/+$/, '').toLowerCase();
 
     function isActiveItem(href) {
-      var itemPath = new URL(href, document.baseURI).pathname.replace(/\/+$/, '').toLowerCase();
+      var itemUrl = new URL(href, document.baseURI);
+      var itemPath = itemUrl.pathname.replace(/\/+$/, '').toLowerCase();
+      if (itemPath === activePath && /\/ct\/daily\.html$/.test(itemPath)) {
+        return (itemUrl.searchParams.get('axis') === 'tenure') ===
+          (activeUrl.searchParams.get('axis') === 'tenure');
+      }
       if (itemPath === activePath) return true;
       // 个人查询结果页归入实验入口
       if (

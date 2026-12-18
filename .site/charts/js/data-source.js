@@ -1,5 +1,5 @@
 (function (global) {
-  var CACHE_PREFIX = 'vetvault:v5.2:csv:';
+  var CACHE_PREFIX = 'vetvault:v5.2:roster-v2:';
   var CACHE_TTL_MS = 15 * 60 * 1000;
   var CACHE_MAX_ENTRY_CHARS = 1500000;
   var CACHE_MAX_TOTAL_CHARS = 3000000;
@@ -8,19 +8,23 @@
   var inFlight = {};
   var activeLoads = 0;
   var stats = { cacheHits: 0, networkLoads: 0, pageRequests: 0 };
+  var rosterSpec = { table: 'doctors', order: 'doctor_code', columns: {
+    doctor_code: '医生编号', doctor_name: '医生', hire_date: '入职时间', doctor_level: '等级',
+    doctor_type: '类型', dashboard_hidden: ''
+  }};
   var sources = {
-    'csv/doctor_list.csv': { table: 'doctors', order: 'doctor_code', columns: {
-      doctor_code: '医生编号', doctor_name: '医生', hire_date: '入职时间', doctor_level: '等级'
-    }},
     'csv/doctor_workload.csv': { table: 'doctor_daily_workload', order: 'stat_date', columns: {
       doctor_code: '医生编号', doctor_name: '医生', stat_date: '日期', tenure_days: '入职时长',
       morning_count: '上午', afternoon_count: '下午', evening_count: '晚上', total_count: '全天',
       total_fee: '当日总费用', fee_per_case: '费用病例比', doctor_level: '医生等级',
       report_count: '报告数量', review_count: '审核数量', day_type: '日期性质'
     }},
-    'csv/doctor_workload_by_level.csv': { table: 'doctor_level_daily_stats', order: 'stat_date', columns: {
+    'csv/doctor_workload_by_level.csv': { table: 'charts_doctor_level_daily_stats', order: 'stat_date', columns: {
       stat_date: '日期', doctor_level: '医生等级', avg_case_count: '每日人均病例量', avg_fee: '每日人均费用',
       fee_per_case: '每日费用病例比', doctor_count: '该等级医生数量', day_type: '日期性质'
+    }},
+    'csv/ct_doctor_daily.csv': { table: 'ct_doctor_daily_stats', order: 'stat_date', columns: {
+      stat_date: '日期', doctor_name: '医生', report_count: '报告数量', review_count: '审核数量'
     }},
     'csv/ct_doctor_workload.csv': { table: 'modality_monthly_workload', filter: ['modality', 'ct'], order: 'stat_month', columns: {
       stat_month: '按月统计', doctor_name: '医生', report_count: '撰写报告份数', report_part_count: '撰写报告部位数',
@@ -200,7 +204,57 @@
       stat_date: '日期', day_type: '日期性质', bucket_label: bucketLabel, case_count: countLabel
     }};
   }
+  var rosterPromise;
+  function getRoster() {
+    if (!rosterPromise) {
+      rosterPromise = fetchAll(rosterSpec).then(function (rows) {
+        return {
+          rows: rows,
+          byName: new Map(rows.map(function (row) { return [row.doctor_name.trim(), row]; }))
+        };
+      }).catch(function (error) {
+        rosterPromise = null;
+        throw error;
+      });
+    }
+    return rosterPromise;
+  }
+  function applyRoster(rows, roster) {
+    return rows.filter(function (row) {
+      var person = roster.byName.get(String(row.doctor_name || '').trim());
+      if (!person) return true;
+      if (person.dashboard_hidden) return false;
+      row.doctor_name = person.doctor_name;
+      if ('doctor_level' in row) row.doctor_level = person.doctor_level;
+      if ('doctor_code' in row) row.doctor_code = person.doctor_code;
+      if ('tenure_days' in row && row.stat_date && person.hire_date) {
+        row.tenure_days = (Date.parse(row.stat_date) - Date.parse(person.hire_date)) / 86400000;
+      }
+      return true;
+    });
+  }
+  function ensureDeputyLevelFilter() {
+    var upperLevel = document.querySelector('.level-filter[value="高级"]');
+    if (!upperLevel || document.querySelector('.level-filter[value="副高级"]')) return;
+    var upperLabel = upperLevel.closest('label');
+    if (!upperLabel) return;
+    var label = document.createElement('label');
+    label.className = upperLabel.className;
+    var input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = upperLevel.className;
+    input.value = '副高级';
+    input.checked = upperLevel.checked;
+    label.append(input, ' 副高级');
+    upperLabel.before(label);
+  }
   async function loadFresh(key) {
+    if (key === 'csv/doctor_list.csv') {
+      var roster = await getRoster();
+      var columns = Object.assign({}, rosterSpec.columns);
+      delete columns.dashboard_hidden;
+      return toCSV(roster.rows.filter(function (row) { return !row.dashboard_hidden; }), columns);
+    }
     var spec = sources[key];
     if (!spec && projectSources[key]) spec = projectSpec(projectSources[key][0], projectSources[key][1]);
     if (!spec && timeSources[key]) spec = timeSpec(timeSources[key][0], timeSources[key][1], timeSources[key][2]);
@@ -220,7 +274,10 @@
     var yearMatch = key.match(/^csv\/doctor_workload_(\d{4})\.csv$/);
     if (yearMatch) spec = sources['csv/doctor_workload.csv'];
     if (!spec) throw new Error('未配置Supabase数据源：' + key);
-    var rows = await fetchAll(spec);
+    var [rows, activeRoster] = await Promise.all([
+      fetchAll(spec),
+      spec.columns.doctor_name ? getRoster() : null
+    ]);
     if (spec.table === 'modality_monthly_workload' && rows.length) {
       var modality = spec.filter[1];
       var totals = await fetchAll({
@@ -233,6 +290,7 @@
         rows.push(Object.assign({}, row, {case_count: row.total_count}));
       });
     }
+    if (activeRoster) rows = applyRoster(rows, activeRoster);
     if (yearMatch) rows = rows.filter(function (row) { return String(row.stat_date).slice(0, 4) === yearMatch[1]; });
     return toCSV(rows, spec.columns);
   }
@@ -257,6 +315,7 @@
 
   function load(path) {
     var key = cleanPath(path);
+    if (key === 'csv/doctor_list.csv') ensureDeputyLevelFilter();
     return loadCached(key, function () { return loadFresh(key); });
   }
 
@@ -274,7 +333,10 @@
       }
     };
     return loadCached(key, async function () {
-      return toCSV(await fetchAll(spec), spec.columns);
+      var roster = await getRoster();
+      var person = roster.byName.get(doctor);
+      if (person && person.dashboard_hidden) return toCSV([], spec.columns);
+      return toCSV(applyRoster(await fetchAll(spec), roster), spec.columns);
     });
   }
 

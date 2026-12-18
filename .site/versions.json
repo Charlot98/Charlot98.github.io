@@ -1,7 +1,7 @@
 {
   "projects": {
     "dentalchart": "v2.3.3",
-    "charts": "v5.2.3",
+    "charts": "v5.2.5",
     "changelog": "legacy-current",
     "echocardiography": "v5.1.7",
     "my-docs": "v1.1.0",

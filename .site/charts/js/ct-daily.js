@@ -1,0 +1,155 @@
+(function () {
+  const DAY = 86400000;
+  const SERIES = [
+    { key: 'reports', name: '报告数', color: '#2679b8' },
+    { key: 'reviews', name: '审核数', color: '#d78923' }
+  ];
+
+  function chartData(rows, axis, doctor, min, max) {
+    const points = { reports: [], reviews: [] };
+    const byX = new Map();
+    let doctorDays = 0;
+    for (const row of rows) {
+      const x = axis === 'tenure' ? row.tenure : row.date;
+      if (!Number.isFinite(x) || (axis === 'tenure' && x < 0) || x < min || x > max) continue;
+      if (doctor && row.doctor !== doctor) continue;
+      const totals = byX.get(x) || { reports: 0, reviews: 0 };
+      for (const { key } of SERIES) {
+        totals[key] += row[key];
+        if (row[key] > 0) points[key].push({ x, y: row[key], custom: { doctor: row.doctor, date: row.date } });
+      }
+      doctorDays++;
+      byX.set(x, totals);
+    }
+    const values = [...byX].sort((a, b) => a[0] - b[0]);
+    return {
+      doctorDays,
+      scatter: SERIES.map(series => ({ ...series, data: points[series.key].sort((a, b) => a.x - b.x) })),
+      columns: SERIES.map(series => ({ ...series, data: values.map(([x, totals]) => [x, totals[series.key]]) }))
+    };
+  }
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { chartData, DAY };
+    return;
+  }
+
+  function records(csv) {
+    const [header, ...rows] = parseCSV(csv);
+    if (!header) return [];
+    return rows.map(row => Object.fromEntries(header.map((label, index) => [label, row[index]])));
+  }
+
+  async function main() {
+    const axis = new URLSearchParams(location.search).get('axis') === 'tenure' ? 'tenure' : 'date';
+    const tenure = axis === 'tenure';
+    const axisLabel = tenure ? '入职时长（天）' : '检查日期';
+    const title = 'CT 日报告与审核数（' + (tenure ? '入职时长' : '正常日期') + '）';
+    const start = document.getElementById('daily-start');
+    const end = document.getElementById('daily-end');
+    const select = document.getElementById('daily-doctor');
+    const status = document.getElementById('daily-status');
+    document.title = title;
+    document.getElementById('daily-title').textContent = title;
+    document.getElementById(axis + '-link').setAttribute('aria-current', 'page');
+    start.type = end.type = tenure ? 'number' : 'date';
+    start.setAttribute('aria-label', '开始' + axisLabel);
+    end.setAttribute('aria-label', '结束' + axisLabel);
+    if (tenure) start.step = end.step = 1;
+
+    await window.DashBootstrap;
+    const [rosterCSV, dailyCSV] = await Promise.all([
+      DashData.loadCSV('csv/doctor_list.csv'),
+      DashData.loadCSV('csv/ct_doctor_daily.csv')
+    ]);
+    const roster = new Map(records(rosterCSV).map(row => [row['医生'], row]));
+    const points = records(dailyCSV).map(row => {
+      const doctor = row['医生'];
+      const date = Date.parse(row['日期']);
+      const person = roster.get(doctor);
+      return {
+        doctor, date, tenure: (date - Date.parse(person?.['入职时间'])) / DAY,
+        reports: Number(row['报告数量']), reviews: Number(row['审核数量'])
+      };
+    }).filter(row => row.doctor && Number.isFinite(row.date) &&
+      Number.isFinite(row.reports) && Number.isFinite(row.reviews) &&
+      (!tenure || (Number.isFinite(row.tenure) && row.tenure >= 0)));
+    if (!points.length) {
+      status.textContent = tenure ? '暂无可按入职时长统计的数据。' : '暂无 CT 日统计数据。';
+      return;
+    }
+    const { min, max } = points.reduce((range, point) => {
+      const x = point[axis];
+      return { min: Math.min(range.min, x), max: Math.max(range.max, x) };
+    }, { min: Infinity, max: -Infinity });
+    const formatDate = value => new Date(value).toISOString().slice(0, 10);
+    const formatX = value => tenure ? value + ' 天' : formatDate(value);
+    const escapeText = value => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const inputValue = value => tenure ? String(value) : formatDate(value);
+    start.min = end.min = inputValue(min);
+    start.max = end.max = inputValue(max);
+    start.value = inputValue(tenure ? min : Math.max(min, max - 29 * DAY));
+    end.value = inputValue(tenure ? Math.min(max, min + 365) : max);
+    [...new Set(points.map(row => row.doctor))].sort((a, b) => a.localeCompare(b, 'zh-CN'))
+      .forEach(name => {
+        const level = roster.get(name)?.['等级'];
+        const option = document.createElement('option');
+        option.value = name;
+        option.textContent = level ? `${name}（${level}）` : name;
+        select.append(option);
+      });
+
+    const xAxis = { type: tenure ? 'linear' : 'datetime', title: { text: axisLabel } };
+    const yAxis = { min: 0, allowDecimals: false, title: { text: '份数' } };
+    const scatter = Highcharts.chart('daily-scatter', {
+      chart: { type: 'scatter', zooming: { type: 'x' } },
+      title: { text: '报告数与审核数 · 日散点' },
+      xAxis, yAxis,
+      tooltip: {
+        formatter() {
+          const { doctor, date } = this.point.custom;
+          return `${escapeText(doctor)} · ${formatDate(date)}${tenure ? ' · 入职 ' + formatX(this.x) : ''}<br>${this.series.name}：${this.y}`;
+        }
+      },
+      plotOptions: { scatter: { marker: { radius: 3 }, turboThreshold: 0 } },
+      series: SERIES.map(series => ({ name: series.name, color: series.color, data: [] }))
+    });
+    const columns = Highcharts.chart('daily-columns', {
+      chart: { type: 'column', zooming: { type: 'x' } },
+      title: { text: '报告数与审核数 · 日堆叠柱状' },
+      xAxis, yAxis,
+      tooltip: { shared: true, headerFormat: tenure ? '<b>入职 {point.key} 天</b><br/>' : '<b>{point.key:%Y-%m-%d}</b><br/>' },
+      plotOptions: { column: { stacking: 'normal', pointRange: tenure ? 1 : DAY } },
+      series: SERIES.map(series => ({ name: series.name, color: series.color, data: [] }))
+    });
+    function render() {
+      const startValue = start.valueAsNumber;
+      const endValue = end.valueAsNumber;
+      const valid = start.checkValidity() && end.checkValidity() &&
+        Number.isFinite(startValue) && Number.isFinite(endValue) && startValue <= endValue;
+      const result = chartData(points, axis, select.value, valid ? startValue : Infinity, endValue);
+      status.textContent = !valid ? '请选择有效范围，开始不能晚于结束。' : result.doctorDays
+        ? `共 ${result.doctorDays} 条医师日记录；同一检查的报告与审核分别计数。`
+        : '所选范围内无数据。';
+      SERIES.forEach((_, index) => {
+        scatter.series[index].setData(result.scatter[index].data, false);
+        columns.series[index].setData(result.columns[index].data, false);
+      });
+      scatter.xAxis[0].setExtremes(null, null, false);
+      columns.xAxis[0].setExtremes(null, null, false);
+      scatter.redraw();
+      columns.redraw();
+    }
+    [start, end, select].forEach(field => field.addEventListener('change', render));
+    document.getElementById('daily-reset').addEventListener('click', () => {
+      start.value = inputValue(min);
+      end.value = inputValue(max);
+      render();
+    });
+    render();
+  }
+  main().catch(error => {
+    console.error(error);
+    document.getElementById('daily-status').textContent = '加载 CT 日统计失败，请刷新后重试。';
+  });
+})();

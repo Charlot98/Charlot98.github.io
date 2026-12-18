@@ -20,6 +20,8 @@ window.NAV_SECTIONS = [
     items: [
       { href: 'pages/ct/ct.html', cat: '工作量', text: '个人（正常日期）' },
       { href: 'pages/ct/ct2.html', cat: '工作量', text: '个人（入职时长）' },
+      { href: 'pages/ct/daily.html', cat: '工作量', text: '日报告与审核（正常日期）' },
+      { href: 'pages/ct/daily.html?axis=tenure', cat: '工作量', text: '日报告与审核（入职时长）' },
       { href: 'pages/ct/project_stats.html', cat: '项目', text: '报告与审核统计' }
     ]
   },

@@ -118,8 +118,8 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
     onApply: renderCharts
   });
 
-  var order = ['预备', '初级', '中级', '高级'];
-  var levelColors = { '预备': '#7cb5ec', '初级': '#434348', '中级': '#90ed7d', '高级': '#f7a35c', '全部': '#95a5a6' };
+  var order = ['预备', '初级', '中级', '副高级', '高级'];
+  var levelColors = { '预备': '#7cb5ec', '初级': '#434348', '中级': '#90ed7d', '副高级': '#b784d7', '高级': '#f7a35c', '全部': '#95a5a6' };
 
   function buildSeriesFromMap(map) {
     var result = [];
