@@ -1,4 +1,6 @@
 import { configureUltrasound, allocateUltrasoundReports, roomRosterEntries, supervisionPairs, canMoveSupervisedAssignment, supervisionLayoutValid, displayReportName, reportRosterEntryText } from "./ultrasound-supervision.js?v=6";
+const draftPeriod = "2027-01-04_2027-02-07";
+const draftView = new URLSearchParams(window.location.search).get("draft") === "jan2027";
 const columns = [
   ["xray-report", "X线报告"], ["xray-teaching", "X线带教"],
   ["xray-shooting", "X线拍摄"], ["xray-shooting-east", "X线拍摄（东区）"],
@@ -32,7 +34,7 @@ function campusOfColumn(columnId) {
 }
 
 function tableColumnModality(columnId) {
-  if (columnId === "night" || columnId === "outpatient-night") return "night";
+  if (columnId === "night" || columnId === "night-east" || columnId === "outpatient-night") return "night";
   return columnId.match(/^(xray|ct|us)-/)?.[1] || null;
 }
 
@@ -353,7 +355,7 @@ function updateAccessModeUI() {
 
 function applyScheduleSession(session) {
   isAuthenticated = session?.authenticated === true;
-  canEdit = isAuthenticated && session.canEdit !== false;
+  canEdit = !draftView && isAuthenticated && session.canEdit !== false;
   annotationMode = "";
   updateAccessModeUI();
   updateAnnotationToolbar();
@@ -471,7 +473,8 @@ function renderTable(dateKeys = null) {
   }
   const conflictKeys = getWhiteShiftConflictKeys();
   const showExtraColumns = extraTableColumnsVisible();
-  const tableColumns = scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (showExtraColumns || !collapsibleTableColumns.has(id)));
+  const tableColumns = scheduleTableColumns().filter(([id]) =>
+    (isNightColumn(id) ? draftView && id !== "outpatient-night" : showExtraColumns || !collapsibleTableColumns.has(id)));
   const dropWarningDates = occupiedDropDates(tableMoveSource);
   const unmovableDates = tableMoveSource ? unmovableDropDates(tableMoveSource, tableColumns) : new Set();
   if (!partial) {
@@ -520,7 +523,7 @@ function renderTable(dateKeys = null) {
         const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
         const names = id === "night" ? sortNightRoster(rawNames) : rawNames;
         const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
-        const nightLike = id === "night" || id === "outpatient-night";
+        const nightLike = isNightColumn(id);
         const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
         const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${personMatchesQuery(name) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
         const entries = ultrasoundSupervisionEnabled && id.startsWith("us-room-") ? roomRosterEntries(schedule[dateKey], id, names) : names.map((name) => [name]);
@@ -529,7 +532,8 @@ function renderTable(dateKeys = null) {
           : chip(entry[0])).join("");
         return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${!campusOfColumn(id) ? "shared-cell" : ""} ${id === "xray-shooting-east" ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
       }).join("");
-      const rowContent = isDates ? `<th scope="row"><strong>${day}</strong><span>${weekday}</span></th>` : cells;
+      const subtitle = draftView && dateKey >= "2027-02-05" ? "春节停排" : weekday;
+      const rowContent = isDates ? `<th scope="row"><strong>${day}</strong><span>${subtitle}</span></th>` : cells;
       if (partial) {
         rows.get(dateKey).innerHTML = rowContent;
         continue;
@@ -573,18 +577,17 @@ function weekNumber(dateKey) {
 }
 
 function isNightColumn(columnId) {
-  return columnId === "night" || columnId === "outpatient-night";
+  return columnId === "night" || columnId === "night-east" || columnId === "outpatient-night";
 }
 
 function nightShiftIdsFor(person, dateKey) {
-  return ["night", "outpatient-night"].filter((columnId) => schedule[dateKey]?.[columnId]?.includes(person));
+  return ["night", "night-east", "outpatient-night"].filter((columnId) => schedule[dateKey]?.[columnId]?.includes(person));
 }
 
 function whiteShiftIdsFor(person, dateKey) {
   return Object.entries(schedule[dateKey] || {})
     .filter(([shiftId, names]) => (
-      shiftId !== "night"
-      && shiftId !== "outpatient-night"
+      !isNightColumn(shiftId)
       && !["rest", "no-night"].includes(shiftId)
       && names.includes(person)
     ))
@@ -1867,7 +1870,8 @@ function renderHeatmap() {
   const currentDates = Object.keys(schedule).sort();
   const heatmapDates = currentDates;
   const streakSeverityByCell = getStreakSeverityByCell(currentDates);
-  const quotaWeekIssues = getQuotaWeekIssues(currentDates);
+  // 五周试排不套用旧版全员 5 白的警示。
+  const quotaWeekIssues = draftView ? new Map() : getQuotaWeekIssues(currentDates);
   const searchMatchedPeople = matchedPeopleForQuery();
   const axisCategories = heatmapDates.flatMap((dateKey, dateIndex) => (
     dateIndex > 0 && dateIndex % 7 === 0
@@ -1918,12 +1922,16 @@ function renderHeatmap() {
     const key = `${person}::${dateKey}`;
     const stored = campusHidden ? "" : preferences[key];
     const manual = campusHidden ? "" : manualPreferences[key];
-    const preference = heatmapPreferenceForCell(stored, manual);
+    const request = draftView ? currentVersion?.payload?.requests?.[key] : "";
+    const original = request && manualPreferences[key];
+    const clash = original && original !== request;
+    const preference = request || heatmapPreferenceForCell(stored, manual);
     const planned = pendingFixedAnnotation(fixedMarks[key], stored, manual, shifts);
     const effective = effectivePreference(preference, shifts);
     const parsed = parsePreference(effective);
     const restHonored = parsed.content === "rest" && shifts.length === 0;
-    const category = planned?.category || mainHeatmapCategory(preference, shifts);
+    const nightDuty = draftView && shifts.some(isNightColumn);
+    const category = nightDuty ? "night" : planned?.category || mainHeatmapCategory(preference, shifts);
     const categoryForCell = swapCategoryFor(person, dateKey);
     const swapCategory = categoryForCell && shiftIdsForSwapCategory(person, dateKey, categoryForCell).some(id => shifts.includes(id))
       ? categoryForCell : null;
@@ -1941,6 +1949,8 @@ function renderHeatmap() {
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
     const { day, weekday } = dateLabelByKey.get(dateKey);
     const issues = [
+      request && { level: clash ? "danger" : "warn", text: describePreference(request) + "申请" +
+        (clash ? "，与原标注“" + describePreference(original) + "”重叠，待核" : request === "annual-leave" ? "，待确认" : "") },
       hasWhiteConflict && { level: "danger", text: "同日多白班" },
       parsed.content === "rest" && !restHonored && { level: "danger", text: "普休未满足" },
       ...overCapacityShifts.map((columnId) => ({
@@ -1967,7 +1977,7 @@ function renderHeatmap() {
       x,
       y: yPositions[personIndex],
       value: 1,
-      color: campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
+      color: clash ? "#ffbf80" : campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
         : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "rgba(0, 0, 0, 0)"
           : colors[category],
       className: pointClassName,
@@ -1982,7 +1992,8 @@ function renderHeatmap() {
         dateKey,
         dateLabel: `${day} ${weekday}`,
         issues,
-        marker: campusHidden ? "" : planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
+        marker: clash ? "年?" : request === "no-night" ? "不夜" : request === "annual-leave" ? "年"
+          : campusHidden ? "" : planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
         noNight: parsed.content === "no-night",
         conflict: hasWhiteConflict,
         category: swapCategory,
@@ -3131,6 +3142,7 @@ function scheduleVersionUrl(periodKey) {
 }
 
 function rememberPeriodInUrl(periodKey) {
+  if (draftView) return;
   const month = periodMonth(periodKey);
   if (!month) return;
   const url = scheduleVersionUrl(periodKey);
@@ -3515,6 +3527,10 @@ function renderVersionOptions(selectedId) {
   const periodKey = versions.find((item) => item.id === selectedId)?.periodKey || currentPeriodKey;
   const periodVersions = versions.filter((item) => (!periodKey || item.periodKey === periodKey) && item.cloud);
   const options = periodVersions.map((item) => new Option(item.label, item.id));
+  if (periodKey === draftPeriod) {
+    options.unshift(new Option("1月五周初排（只读）", "jan2027"));
+    if (draftView) options.push(new Option("返回 1 月版本列表", "exit-draft"));
+  }
   select.replaceChildren(...options);
   if (selectedId) select.value = selectedId;
   updatePeriodNav(periodKey);
@@ -3853,7 +3869,7 @@ async function loadVersion(versionId, preloaded = null, options = {}) {
   document.querySelector("#day-count").textContent = Object.keys(schedule).length;
   renderVersionOptions(meta.id);
   rememberPeriodInUrl(currentPeriodKey);
-  rememberLastDevView(meta.id, periodKey);
+  if (!draftView) rememberLastDevView(meta.id, periodKey);
   clearUndoHistory();
   renderTable();
   updateAnnotationToolbar();
@@ -4036,9 +4052,46 @@ async function syncPeriodAnnotationsInBackground(periodKey) {
   }
 }
 
+// 只读候选使用独立登录接口和内存数据，不读写共享周期标注、版本缓存或协作状态。
+async function openJanuaryDraft() {
+  await signInToSchedule();
+  const [{ roster }, { version, manualPreferences: manual }] = await Promise.all([
+    ScheduleApi.getRoster(), ScheduleApi.getDevDraft(),
+  ]);
+  const payload = version?.payload;
+  if (version?.id !== "jan2027" || version.periodKey !== draftPeriod || payload?.periodKey !== draftPeriod
+      || !manual || !payload.requests || Object.keys(payload.schedule || {}).length !== 35) {
+    throw new Error("五周初排暂不可用，请稍后刷新");
+  }
+  applyRoster(roster);
+  if (!eastColumnIds.has("night-east")) {
+    columns.push(["ct-report-east", "CT/MRI报告"], ["night-east", "夜班"]);
+    eastColumnIds.add("ct-report-east");
+    eastColumnIds.add("night-east");
+  }
+  versions = [{ ...version, cloud: false }];
+  annotationsByPeriod.set(draftPeriod, payload.preferences);
+  // 假期内的原标注只保留在草稿来源中，不显示为当日休假或待排。
+  manualAnnotationsByPeriod.set(draftPeriod, Object.fromEntries(
+    Object.entries(manual).filter(([key]) => key.split("::")[1] < "2027-02-05")
+  ));
+  extraTableColumnsExpanded = true;
+  document.querySelector("#access-mode-badge").textContent = "dev 初排 · 只读";
+  document.querySelector("#role-count").textContent = scheduleTableColumns().length;
+  await loadVersion(version.id, null, { skipPersist: true, skipPreload: true });
+  tableStatus = "1 月 4 日至 2 月 7 日 · 仅显示已排岗位，2 月 5 日起春节停排";
+  annotationStatus = "休 · 普休　不夜 · 可上白班　年 · 年假申请　年? · 与原标注重叠，待核。悬停查看详情";
+  updateTableStatus();
+  updateAnnotationToolbar();
+  if (window.location.hash === "#heatmap-view") {
+    window.requestAnimationFrame(() => document.querySelector("#heatmap-view").scrollIntoView());
+  }
+}
+
 async function init() {
   const loading = document.querySelector("#loading-screen");
   try {
+    if (draftView) return await openJanuaryDraft();
     const requestedVersion = new URLSearchParams(window.location.search).get("version");
     const requestedPeriod = requestedPeriodToken();
     clearLegacyLocalScheduleData();
@@ -4500,6 +4553,13 @@ document.querySelector("#previous-period-button").addEventListener("click", () =
 document.querySelector("#next-period-button").addEventListener("click", () => switchPeriod(1));
 document.querySelector("#version-select").addEventListener("change", async (event) => {
   const versionId = event.target.value;
+  if (versionId === "jan2027" || versionId === "exit-draft") {
+    const url = scheduleVersionUrl(draftPeriod);
+    if (versionId === "jan2027") url.searchParams.set("draft", "jan2027");
+    event.target.value = currentVersion.id;
+    window.location.assign(url);
+    return;
+  }
   const deleteButton = document.querySelector("#delete-version-button");
   deleteButton.classList.remove("is-confirming");
   deleteButton.textContent = "删除此版本";
