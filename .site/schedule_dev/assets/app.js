@@ -486,7 +486,7 @@ function renderTable(dateKeys = null) {
   }
   const conflictKeys = getWhiteShiftConflictKeys();
   const showExtraColumns = extraTableColumnsVisible();
-  const tableColumns = scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (showExtraColumns || !collapsibleTableColumns.has(id)));
+  const tableColumns = scheduleTableColumns().filter(([id]) => id !== "outpatient-night" && (showExtraColumns || !collapsibleTableColumns.has(id)));
   const dropWarningDates = occupiedDropDates(tableMoveSource);
   const unmovableDates = tableMoveSource ? unmovableDropDates(tableMoveSource, tableColumns) : new Set();
   if (!partial) {
@@ -719,8 +719,10 @@ function reorderAssignment(source, targetPerson, placeAfter) {
 
 function occupiedDropDates(source) {
   if (!source) return new Set();
+  const nightMove = isNightColumn(source.columnId);
   return new Set(Object.entries(schedule).filter(([dateKey, day]) => dateKey !== source.dateKey && Object.entries(day).some(([columnId, names]) => (
     columnId !== 'rest' && columnId !== 'no-night'
+    && (!nightMove || isNightColumn(columnId))
     && names.includes(source.person)
   ))).map(([dateKey]) => dateKey));
 }
@@ -728,7 +730,7 @@ function occupiedDropDates(source) {
 function unmovableDropDates(source, visibleColumns = null) {
   if (!source) return new Set();
   const occupied = occupiedDropDates(source);
-  const cols = visibleColumns || scheduleTableColumns().filter(([id]) => !isNightColumn(id) && (extraTableColumnsVisible() || !collapsibleTableColumns.has(id)));
+  const cols = visibleColumns || scheduleTableColumns().filter(([id]) => id !== "outpatient-night" && (extraTableColumnsVisible() || !collapsibleTableColumns.has(id)));
   const blocked = new Set(occupied);
   Object.keys(schedule).forEach((dateKey) => {
     if (dateKey === source.dateKey) return;
@@ -1952,6 +1954,13 @@ function renderHeatmap() {
     us: "rgba(220, 120, 160, 0.55)",
     conflict: "rgba(220, 38, 38, 0.78)",
   };
+  // 有科室夜班的白班格用同色系深色，与仅白班区分。
+  const nightShiftColors = {
+    xray: "rgba(0, 86, 160, 0.92)",
+    ct: "rgba(14, 104, 76, 0.92)",
+    us: "rgba(162, 52, 104, 0.92)",
+    other: "rgba(150, 112, 0, 0.92)",
+  };
   const shiftLabels = Object.fromEntries(columns.map(([id, label]) => [id, tableColumnLabel(id, label)]));
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
@@ -1987,6 +1996,7 @@ function renderHeatmap() {
     const quotaWeekIssue = !campusHidden && quotaWeekIssues.get(`${person}::${dateKey}`);
     const searchMatched = searchMatchedPeople.has(person);
     const hasWhiteConflict = !campusHidden && whiteShiftIdsFor(person, dateKey).length > 1;
+    const nightShiftColor = !campusHidden && hasDepartmentNight(shifts) ? nightShiftColors[category] : "";
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
@@ -2022,9 +2032,9 @@ function renderHeatmap() {
       value: 1,
       color: clash ? "#ffbf80" : campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
         : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "rgba(0, 0, 0, 0)"
-          : colors[category],
+          : nightShiftColor || colors[category],
       className: pointClassName,
-      dataLabels: { color: heatmapLabelColor(category, hasWhiteConflict || overCapacityShifts.length > 0 || (parsed.content === "rest" && !restHonored)) },
+      dataLabels: { color: heatmapLabelColor(nightShiftColor ? "night" : category, hasWhiteConflict || overCapacityShifts.length > 0 || (parsed.content === "rest" && !restHonored)) },
       custom: {
         person,
         personLabel: displayReportName(person, shifts.find((shift) => shift.startsWith("us-")) || ""),
