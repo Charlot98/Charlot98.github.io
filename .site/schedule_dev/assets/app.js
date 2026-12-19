@@ -329,16 +329,17 @@ function updateAccessModeUI() {
   const saveButton = document.querySelector("#save-version-button");
   if (saveButton) {
     saveButton.disabled = !canEdit;
-    saveButton.title = canEdit ? "另存为新的云端版本号" : "只读模式";
+    if (draftView) saveButton.textContent = "保存草稿";
+    saveButton.title = canEdit ? (draftView ? "仅保存当前 dev 草稿" : "另存为新的云端版本号") : "只读模式";
   }
   for (const selector of ["#import-button", "#export-button", "#ics-export-button"]) {
-    document.querySelector(selector).disabled = !canEdit;
+    document.querySelector(selector).disabled = !canEdit || (draftView && selector === "#import-button");
   }
   updatePeriodNav();
   document.querySelectorAll("#annotation-buttons button").forEach((button) => {
     button.disabled = !canEdit;
   });
-  const isAdmin = canEdit && account === "admin";
+  const isAdmin = !draftView && canEdit && account === "admin";
   document.querySelector("#rename-version-button").hidden = !isAdmin;
   document.querySelector("#delete-version-button").hidden = !isAdmin;
   document.querySelector("#recycle-bin-button").hidden = !isAdmin;
@@ -605,6 +606,7 @@ function getWhiteShiftConflictKeys() {
 }
 
 function canMoveAssignment(source, targetDateKey, targetColumnId) {
+  if (draftView && targetDateKey >= "2027-02-05") return false;
   const storedTarget = storedColumnId(targetColumnId, source?.person);
   if (!canEdit || !source || !schedule[targetDateKey] || !schedule[source.dateKey]?.[source.columnId]?.includes(source.person)) return false;
   if ((schedule[targetDateKey][storedTarget] || []).includes(source.person)) return false;
@@ -874,6 +876,17 @@ function modalityOfColumn(columnId) {
 }
 
 function manualColumnFor(person, mode) {
+  if (draftView && ["xray", "ct", "us"].includes(mode)) {
+    const east = heatmapCampus === "east" || (heatmapCampus === "all" && Object.values(schedule)
+      .some(day => Object.entries(day).some(([id, names]) => eastColumnIds.has(id) && names.includes(person))));
+    if (assistants.has(person)) {
+      if (mode === "us") return east ? "us-coordination-east" : coordinationColumnFor(person);
+      return (mode === "ct" ? "ct-scan" : "xray-shooting") + (east ? "-east" : "");
+    }
+    if (mode === "xray") return east ? "" : "xray-report";
+    if (mode === "ct") return east ? "ct-report-east" : groupByPerson.get(person) === "高级医师" ? "ct-review" : "ct-report";
+    return east ? "us-room-1-east" : "us-room-1";
+  }
   if (mode === "night") return "night";
   if (mode === "outpatient" || mode === "outpatient-follow") return "outpatient";
   if (mode === "outpatient-night") return "outpatient-night";
@@ -1080,6 +1093,7 @@ function preferenceForTableToggle(raw, mode, added) {
 }
 
 function queueSilentScheduleSave(notice = "正在同步当前版本…") {
+  if (draftView) return queueDraftSave();
   if (!canEdit) return Promise.resolve();
   const revision = ++scheduleSaveRevision;
   annotationStatus = notice;
@@ -1298,6 +1312,7 @@ function updateAnnotationToolbar() {
 }
 
 function queueAnnotationSave() {
+  if (draftView) return queueDraftSave();
   if (!canEdit) return Promise.resolve();
   const revision = ++annotationSaveRevision;
   const versionKey = annotationVersionKey();
@@ -1345,6 +1360,11 @@ function queueAnnotationSave() {
 }
 
 function applyHeatmapAnnotation(person, dateKey) {
+  if (draftView && dateKey >= "2027-02-05") {
+    annotationStatus = "春节停排，不能添加班次或标注";
+    updateAnnotationToolbar();
+    return;
+  }
   const key = `${person}::${dateKey}`;
   const mode = annotationMode;
   const before = preferences[key] || "";
@@ -1922,7 +1942,8 @@ function renderHeatmap() {
     const key = `${person}::${dateKey}`;
     const stored = campusHidden ? "" : preferences[key];
     const manual = campusHidden ? "" : manualPreferences[key];
-    const request = draftView ? currentVersion?.payload?.requests?.[key] : "";
+    const sourceRequest = draftView && currentVersion?.payload?.requests?.[key];
+    const request = sourceRequest && preferences[key] === sourceRequest ? sourceRequest : "";
     const original = request && manualPreferences[key];
     const clash = original && original !== request;
     const preference = request || heatmapPreferenceForCell(stored, manual);
@@ -3098,7 +3119,7 @@ function updatePeriodNav(periodKey = currentPeriodKey) {
   const index = keys.indexOf(periodKey);
   const previous = document.querySelector("#previous-period-button");
   const next = document.querySelector("#next-period-button");
-  const canCreateNext = canEdit && index >= 0 && index === keys.length - 1;
+  const canCreateNext = !draftView && canEdit && index >= 0 && index === keys.length - 1;
   if (previous) previous.disabled = index <= 0;
   if (next) {
     next.disabled = index < 0 || (index >= keys.length - 1 && !canCreateNext);
@@ -3528,7 +3549,7 @@ function renderVersionOptions(selectedId) {
   const periodVersions = versions.filter((item) => (!periodKey || item.periodKey === periodKey) && item.cloud);
   const options = periodVersions.map((item) => new Option(item.label, item.id));
   if (periodKey === draftPeriod) {
-    options.unshift(new Option("1月五周初排（只读）", "jan2027"));
+    options.unshift(new Option("1月五周初排（dev）", "jan2027"));
     if (draftView) options.push(new Option("返回 1 月版本列表", "exit-draft"));
   }
   select.replaceChildren(...options);
@@ -4052,10 +4073,58 @@ async function syncPeriodAnnotationsInBackground(periodKey) {
   }
 }
 
-// 只读候选使用独立登录接口和内存数据，不读写共享周期标注、版本缓存或协作状态。
+// 总表、热力图和撤销共用一条写入队列。只有上一笔成功后才能使用新的修订号。
+let draftDirty = false;
+function draftNotice(text) {
+  tableStatus = annotationStatus = text;
+  heatmapSwapStatus = "";
+  updateTableStatus();
+  updateAnnotationToolbar();
+  updateHeatmapSwapStatus();
+}
+
+function queueDraftSave() {
+  if (!canEdit || !draftView || currentVersion?.id !== "jan2027") return;
+  if (!draftDirty) window.addEventListener("beforeunload", warnDraftLoss);
+  draftDirty = true;
+  draftNotice("正在保存 dev 草稿…");
+  const edit = ++scheduleSaveRevision;
+  clearTimeout(scheduleSaveTimer);
+  scheduleSaveTimer = setTimeout(() => {
+    scheduleSaveTimer = 0;
+    scheduleSaveQueue = scheduleSaveQueue.then(async () => {
+      if (edit !== scheduleSaveRevision) return;
+      const baseRevision = currentVersion.revision;
+      const url = new URL("schedule-dev-draft", window.SCHEDULE_CONFIG.apiUrl);
+      const response = await ScheduleApi.fetch(url.href, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ baseRevision, ...captureScheduleSnapshot() }),
+        signal: AbortSignal.timeout(20000),
+      }, false);
+      const saved = await response.json();
+      if (!response.ok || saved?.revision !== baseRevision + 1) {
+        throw new Error(saved?.message || "请核对登录状态并重试");
+      }
+      currentVersion.revision = saved.revision;
+      if (edit !== scheduleSaveRevision) return;
+      draftDirty = false;
+      window.removeEventListener("beforeunload", warnDraftLoss);
+      draftNotice("dev 草稿已保存 · 修订 " + saved.revision);
+    }).catch(error => {
+      if (edit === scheduleSaveRevision) draftNotice("未保存 · " + error.message);
+    });
+  }, 250);
+}
+
+function warnDraftLoss(event) {
+  event.preventDefault();
+  event.returnValue = true;
+}
+
+// 单独读取草稿，始终绕开共享版本、周期标注和缓存。
 async function openJanuaryDraft() {
   await signInToSchedule();
-  const [{ roster }, { version, manualPreferences: manual }] = await Promise.all([
+  const [{ roster }, { version, manualPreferences: manual, canEdit: allowed }] = await Promise.all([
     ScheduleApi.getRoster(), ScheduleApi.getDevDraft(),
   ]);
   const payload = version?.payload;
@@ -4070,13 +4139,24 @@ async function openJanuaryDraft() {
     eastColumnIds.add("night-east");
   }
   versions = [{ ...version, cloud: false }];
-  annotationsByPeriod.set(draftPeriod, payload.preferences);
+  // 仅初次装载旧草稿时合入申请。以后以保存过的标注为准，防止删除后再出现。
+  annotationsByPeriod.set(draftPeriod, version.revision === 1
+    ? { ...payload.preferences, ...payload.requests } : payload.preferences);
   // 假期内的原标注只保留在草稿来源中，不显示为当日休假或待排。
   manualAnnotationsByPeriod.set(draftPeriod, Object.fromEntries(
     Object.entries(manual).filter(([key]) => key.split("::")[1] < "2027-02-05")
   ));
   extraTableColumnsExpanded = true;
-  document.querySelector("#access-mode-badge").textContent = "dev 初排 · 只读";
+  canEdit = isAuthenticated && allowed === true;
+  updateAccessModeUI();
+  document.querySelector("#access-mode-badge").textContent = canEdit ? "dev 初排 · 可编辑" : "dev 初排 · 只读";
+  if (canEdit && !document.querySelector('[data-annotation="no-night"]')) {
+    const noNight = document.createElement("button");
+    noNight.type = "button";
+    noNight.dataset.annotation = "no-night";
+    noNight.textContent = "不夜";
+    document.querySelector('[data-annotation="rest"]').after(noNight);
+  }
   document.querySelector("#role-count").textContent = scheduleTableColumns().length;
   await loadVersion(version.id, null, { skipPersist: true, skipPreload: true });
   tableStatus = "1 月 4 日至 2 月 7 日 · 仅显示已排岗位，2 月 5 日起春节停排";
@@ -4335,7 +4415,7 @@ document.querySelector("#import-file").addEventListener("change", async (event) 
   if (file) await importExcelFile(file);
 });
 document.querySelector("#ics-export-button").addEventListener("click", openCalendarExportDialog);
-document.querySelector("#save-version-button")?.addEventListener("click", saveAsNewVersion);
+document.querySelector("#save-version-button")?.addEventListener("click", draftView ? queueDraftSave : saveAsNewVersion);
 let trashedVersionsCache = null;
 let trashPrefetch = null;
 
