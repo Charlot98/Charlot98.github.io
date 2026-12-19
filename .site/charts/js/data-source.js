@@ -1,5 +1,5 @@
 (function (global) {
-  var CACHE_PREFIX = 'vetvault:v5.2:physicians-v4:';
+  var CACHE_PREFIX = 'vetvault:v5.2:physicians-v5:';
   var CACHE_TTL_MS = 15 * 60 * 1000;
   var CACHE_MAX_ENTRY_CHARS = 1500000;
   var CACHE_MAX_TOTAL_CHARS = 3000000;
