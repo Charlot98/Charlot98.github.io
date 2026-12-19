@@ -286,12 +286,6 @@
     return readJson(response, '读取云端排班详情失败');
   }
 
-  async function getDevDraft() {
-    const url = config().apiUrl.replace(/\/schedule-api$/i, '/schedule-dev-draft?detail=1');
-    const response = await apiFetch(url, {}, false);
-    return readJson(response, '读取 dev 候选排班失败');
-  }
-
   async function createVersion(payload) {
     const response = await apiFetch('versions', {
       method: 'POST',
@@ -425,7 +419,6 @@
     getRoster,
     listVersions,
     getVersion,
-    getDevDraft,
     createVersion,
     updateVersion,
     liveStatus,
