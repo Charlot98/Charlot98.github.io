@@ -1871,19 +1871,26 @@ function getQuotaWeekIssues(currentDates) {
     Object.entries(quotas).forEach(([person, fullQuota]) => {
       if (!people.includes(person) || (!is2027 && quotaExceptionKeys.has(`${person}::${weekDates[0]}`))) return;
       const quota = { white: Math.min(fullQuota.white, Math.ceil(fullQuota.white * weekDates.length / 7)) };
+      // 年假按排班计入配额；仅因年假超出配额不算异常。
       let white = 0;
+      let worked = 0;
       let available = 0;
       weekDates.forEach((dateKey) => {
-        const hasWhite = whiteShiftIdsFor(person, dateKey).length > 0;
+        const shifts = whiteShiftIdsFor(person, dateKey);
+        const hasWork = shifts.some((shift) => shift !== "annual-leave");
+        const onLeave = shifts.includes("annual-leave")
+          || parsePreference(preferences[`${person}::${dateKey}`]).content === "annual-leave"
+          || versionRequest(person, dateKey) === "annual-leave";
         const rested = parsePreference(preferences[`${person}::${dateKey}`]).content === "rest"
-          || ["rest", "annual-leave"].includes(versionRequest(person, dateKey))
+          || versionRequest(person, dateKey) === "rest"
           || Boolean(schedule[dateKey]?.rest?.includes(person));
-        if (hasWhite) white += 1;
-        if (!rested || hasWhite) available += 1;
+        if (hasWork) worked += 1;
+        if (hasWork || onLeave) white += 1;
+        if (!rested || hasWork || onLeave) available += 1;
       });
       const restLimited = white < quota.white && white >= available;
       const texts = [];
-      if (white > quota.white || (white < quota.white && !restLimited)) {
+      if (worked > quota.white || (white < quota.white && !restLimited)) {
         texts.push(`本周${white}白，配额${quota.white}白`);
       }
       if (texts.length) weekDates.forEach((dateKey) => issues.set(`${person}::${dateKey}`, texts.join("；")));
@@ -2002,8 +2009,8 @@ function renderHeatmap() {
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
     const { day, weekday } = dateLabelByKey.get(dateKey);
     const issues = [
-      request && { level: clash ? "danger" : "warn", text: describePreference(request) + "申请" +
-        (clash ? "，与原标注“" + describePreference(original) + "”重叠，待核" : request === "annual-leave" ? "，待确认" : "") },
+      request && (clash || request !== "annual-leave") && { level: clash ? "danger" : "warn", text: describePreference(request) + "申请" +
+        (clash ? "，与原标注“" + describePreference(original) + "”重叠，待核" : "") },
       hasWhiteConflict && { level: "danger", text: "同日多白班" },
       parsed.content === "rest" && !restHonored && { level: "danger", text: "普休未满足" },
       ...overCapacityShifts.map((columnId) => ({
