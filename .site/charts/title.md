@@ -9,8 +9,8 @@
   - [各星期病例数（暂停更新）](pages/ultrasound/weekend.html)   
   - [各星期病例等待时长（暂停更新）](pages/ultrasound/weekend2.html)  
 - CT
-  - [个人（正常日期）](pages/ct/ct.html) 
-  - [个人（入职时长）](pages/ct/ct2.html)  
+  - [日报告与审核（正常日期）](pages/ct/daily.html)
+  - [日报告与审核（入职时长）](pages/ct/daily.html?axis=tenure)
   - [报告及审核数](pages/ct/project_stats.html)
 - MRI
   - [个人（正常日期）](pages/mri/mri.html)  /

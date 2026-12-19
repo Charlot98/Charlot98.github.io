@@ -1,5 +1,36 @@
 (function () {
   var langConfigured = false;
+  var HOVER_BLUE = 'rgba(0, 156, 219, 0.85)';
+  var STORAGE_KEY = 'vetvault.scatterMinimum';
+
+  function readStored() {
+    try {
+      var raw = window.localStorage && window.localStorage.getItem(STORAGE_KEY);
+      if (raw != null && raw !== '') return raw;
+    } catch (e) {}
+    return null;
+  }
+
+  function writeStored(val) {
+    try {
+      if (window.localStorage) window.localStorage.setItem(STORAGE_KEY, String(val));
+    } catch (e) {}
+  }
+
+  function syncInitialSelect() {
+    var stored = readStored();
+    if (stored === null) return;
+    var n = parseInt(stored, 10);
+    if (isNaN(n) || n < 1 || n > 10) return;
+    var el = document.getElementById('scatter-minimum');
+    if (el) el.value = String(n);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', syncInitialSelect);
+  } else {
+    syncInitialSelect();
+  }
 
   function ensureChineseLang() {
     if (langConfigured || typeof Highcharts === 'undefined') return;
@@ -17,6 +48,26 @@
         downloadSVG: '下载 SVG 矢量图',
         resetZoom: '重置缩放',
         resetZoomTitle: '重置缩放比例为 1:1'
+      },
+      navigation: {
+        menuStyle: {
+          border: 'none',
+          background: '#ffffff',
+          padding: '4px 0',
+          boxShadow: '0 4px 16px rgba(17, 24, 39, 0.12)',
+          borderRadius: '0'
+        },
+        menuItemStyle: {
+          padding: '4px 14px',
+          background: 'transparent',
+          color: '#111827',
+          fontSize: '14px',
+          transition: 'background-color 0.15s ease, color 0.15s ease'
+        },
+        menuItemHoverStyle: {
+          background: HOVER_BLUE,
+          color: '#111827'
+        }
       }
     });
   }
@@ -45,7 +96,8 @@
       return n;
     }
 
-    var current = clamp(select ? select.value : defaultValue);
+    var stored = readStored();
+    var current = clamp(stored !== null ? stored : (select ? select.value : defaultValue));
     if (select) {
       select.value = String(current);
       select.addEventListener('change', function () {
@@ -53,14 +105,25 @@
       });
     }
 
-    function setValue(val) {
+    function setValue(val, skipPersist) {
       var next = clamp(val);
       current = next;
+      if (!skipPersist) {
+        writeStored(next);
+      }
       if (select && Number(select.value) !== next) {
         select.value = String(next);
       }
       onChange(next);
     }
+
+    window.addEventListener('storage', function (ev) {
+      if (!ev || ev.key !== STORAGE_KEY || ev.newValue == null) return;
+      var next = clamp(ev.newValue);
+      if (next !== current) {
+        setValue(next, true);
+      }
+    });
 
     function exportingOptions() {
       var menuItemDefinitions = {};
@@ -70,7 +133,7 @@
           var key = 'minThreshold' + val;
           menuItems.push(key);
           menuItemDefinitions[key] = {
-            text: (val === current ? '✓ ' : '\u3000') + '最低下限 ≥ ' + val,
+            text: String(val),
             onclick: function () {
               setValue(val);
             }
@@ -83,31 +146,52 @@
         buttons: {
           contextButton: {
             align: 'right',
-            verticalAlign: 'top'
+            verticalAlign: 'top',
+            theme: {
+              fill: 'transparent',
+              stroke: 'none',
+              'stroke-width': 0,
+              r: 0,
+              states: {
+                hover: { fill: HOVER_BLUE, stroke: 'none' },
+                select: { fill: HOVER_BLUE, stroke: 'none' }
+              }
+            }
           },
           minimumButton: {
-            text: '下限刻度 ≥ ' + current + ' ▾',
+            text: String(current),
             titleKey: 'minimumButtonTitle',
             className: 'highcharts-minimum-button',
             menuClassName: 'highcharts-minimum-menu',
             symbol: null,
             align: 'right',
             verticalAlign: 'top',
-            y: -1,
+            y: -2,
             theme: {
-              fill: '#f7f9fc',
-              stroke: '#d0d7de',
-              'stroke-width': 1,
-              r: 4,
-              padding: 6,
+              fill: 'transparent',
+              stroke: 'none',
+              'stroke-width': 0,
+              r: 0,
+              padding: 4,
               style: {
-                color: '#24292f',
-                fontSize: '12px',
-                fontWeight: '500'
+                color: '#111827',
+                fontSize: '18px',
+                fontWeight: '400',
+                cursor: 'pointer'
               },
               states: {
-                hover: { fill: '#eaeef2', stroke: '#afb8c1' },
-                select: { fill: '#e2e8f0', stroke: '#8c959f' }
+                hover: {
+                  fill: HOVER_BLUE,
+                  stroke: 'none',
+                  'stroke-width': 0,
+                  style: { color: '#111827' }
+                },
+                select: {
+                  fill: HOVER_BLUE,
+                  stroke: 'none',
+                  'stroke-width': 0,
+                  style: { color: '#111827' }
+                }
               }
             },
             menuItems: menuItems

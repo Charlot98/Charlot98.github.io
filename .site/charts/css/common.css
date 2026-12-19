@@ -605,27 +605,84 @@ button.btn-export:hover {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 1px;
-  color: #59636e;
+  gap: 2px;
+  color: #6b7280;
   font-size: 12px;
   line-height: 1.2;
 }
-label.scatter-minimum select {
+label.scatter-minimum select,
+label.scatter-minimum select#scatter-minimum {
+  -webkit-appearance: none;
+  appearance: none;
   width: auto;
-  min-width: 3ch;
+  min-width: 0;
   margin: 0;
-  padding: 0 2px;
+  padding: 0 4px;
   border: 0;
-  color: #171b21;
+  border-bottom: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #111827;
   font: inherit;
   font-size: 22px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+label.scatter-minimum select:hover,
+label.scatter-minimum select#scatter-minimum:hover {
+  border-bottom-color: transparent;
+  background-color: rgba(0, 156, 219, 0.85);
+  color: #111827;
+}
+label.scatter-minimum select:focus,
+label.scatter-minimum select:active,
+label.scatter-minimum select#scatter-minimum:focus,
+label.scatter-minimum select#scatter-minimum:active {
+  border-bottom-color: transparent;
+}
+label.scatter-minimum select:focus-visible,
+label.scatter-minimum select#scatter-minimum:focus-visible {
+  outline: 2px solid rgba(0, 156, 219, 0.85);
+  outline-offset: 2px;
+}
+
+/* Highcharts 下限刻度极简纯数字按钮与菜单 */
+.highcharts-minimum-button {
   cursor: pointer;
 }
-label.scatter-minimum select:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
+.highcharts-minimum-button .highcharts-button-box {
+  stroke: none;
+  transition: fill 0.15s ease;
+}
+.highcharts-minimum-button:hover .highcharts-button-box,
+.highcharts-minimum-button.highcharts-button-hover .highcharts-button-box,
+.highcharts-minimum-button.highcharts-button-pressed .highcharts-button-box {
+  fill: rgba(0, 156, 219, 0.85) !important;
+}
+.highcharts-minimum-menu .highcharts-menu {
+  min-width: 48px;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: 0 4px 16px rgba(17, 24, 39, 0.12) !important;
+}
+.highcharts-minimum-menu .highcharts-menu-item {
+  text-align: center;
+  font-size: 16px !important;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  padding: 4px 14px !important;
+  background: transparent;
+  color: #111827;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.highcharts-minimum-menu .highcharts-menu-item:hover {
+  background-color: rgba(0, 156, 219, 0.85) !important;
+  color: #111827 !important;
 }
 
 /* 图表容器 */

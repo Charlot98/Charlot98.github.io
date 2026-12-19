@@ -99,52 +99,8 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
     months = filled.concat(months);
   }
 
-  Highcharts.setOptions({
-    lang: {
-      contextButtonTitle: '图表菜单',
-      minimumButtonTitle: '切换纵轴最低下限刻度（1-10）',
-      viewFullscreen: '全屏查看',
-      exitFullscreen: '退出全屏',
-      printChart: '打印图表',
-      downloadPNG: '下载 PNG 图片',
-      downloadJPEG: '下载 JPEG 图片',
-      downloadPDF: '下载 PDF 文档',
-      downloadSVG: '下载 SVG 矢量图',
-      resetZoom: '重置缩放',
-      resetZoomTitle: '重置缩放比例为 1:1'
-    }
-  });
-
-  var MIN_THRESHOLD_LOWER = 1;
-  var MIN_THRESHOLD_UPPER = 10;
-  var DEFAULT_MIN_THRESHOLD = 2;
-  var minimumSelect = document.getElementById('scatter-minimum');
   var chartInstance = null;
-
-  function clampMinimum(val) {
-    var n = parseInt(val, 10);
-    if (isNaN(n)) return DEFAULT_MIN_THRESHOLD;
-    if (n < MIN_THRESHOLD_LOWER) return MIN_THRESHOLD_LOWER;
-    if (n > MIN_THRESHOLD_UPPER) return MIN_THRESHOLD_UPPER;
-    return n;
-  }
-
-  var currentMinimum = clampMinimum(minimumSelect ? minimumSelect.value : DEFAULT_MIN_THRESHOLD);
-  if (minimumSelect) {
-    minimumSelect.value = String(currentMinimum);
-    minimumSelect.addEventListener('change', function () {
-      setMinimum(minimumSelect.value);
-    });
-  }
-
-  function setMinimum(val) {
-    var next = clampMinimum(val);
-    currentMinimum = next;
-    if (minimumSelect && Number(minimumSelect.value) !== next) {
-      minimumSelect.value = String(next);
-    }
-    renderCharts();
-  }
+  var minCtrl = createScatterMinimum({ select: 'scatter-minimum', onChange: renderCharts });
 
   var startSel = document.getElementById('start-month');
   var endSel = document.getElementById('end-month');
@@ -309,61 +265,6 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
     return arr;
   }
 
-  /** 构建 Highcharts 内置导出工具栏（含纵轴最低下限刻度 1-10 切换菜单） */
-  function buildExportingOptions(minimum) {
-    var menuItemDefinitions = {};
-    var menuItems = [];
-    for (var k = MIN_THRESHOLD_LOWER; k <= MIN_THRESHOLD_UPPER; k++) {
-      (function (val) {
-        var key = 'minThreshold' + val;
-        menuItems.push(key);
-        menuItemDefinitions[key] = {
-          text: (val === minimum ? '✓ ' : '\u3000') + '最低下限 ≥ ' + val,
-          onclick: function () {
-            setMinimum(val);
-          }
-        };
-      })(k);
-    }
-    return {
-      enabled: true,
-      menuItemDefinitions: menuItemDefinitions,
-      buttons: {
-        contextButton: {
-          align: 'right',
-          verticalAlign: 'top'
-        },
-        minimumButton: {
-          text: '下限刻度 ≥ ' + minimum + ' ▾',
-          titleKey: 'minimumButtonTitle',
-          className: 'highcharts-minimum-button',
-          menuClassName: 'highcharts-minimum-menu',
-          symbol: null,
-          align: 'right',
-          verticalAlign: 'top',
-          y: -1,
-          theme: {
-            fill: '#f7f9fc',
-            stroke: '#d0d7de',
-            'stroke-width': 1,
-            r: 4,
-            padding: 6,
-            style: {
-              color: '#24292f',
-              fontSize: '12px',
-              fontWeight: '500'
-            },
-            states: {
-              hover: { fill: '#eaeef2', stroke: '#afb8c1' },
-              select: { fill: '#e2e8f0', stroke: '#8c959f' }
-            }
-          },
-          menuItems: menuItems
-        }
-      }
-    };
-  }
-
   function renderCharts() {
     if (!months.length) return;
     var startMonth = startSel.value;
@@ -372,7 +273,7 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
       var tmp = startMonth; startMonth = endMonth; endMonth = tmp;
     }
     var sameMonthRange = (startMonth === endMonth);
-    var minimum = currentMinimum;
+    var minimum = minCtrl.getValue();
 
     var visibleById = {};
     if (chartInstance && chartInstance.series) {
@@ -406,7 +307,7 @@ loadCSV('csv/doctor_workload_by_level.csv', function (csv) {
       startOnTick: false,
       allowDecimals: false
     };
-    var exportingOpts = buildExportingOptions(minimum);
+    var exportingOpts = minCtrl.exportingOptions();
 
     if (chartInstance) {
       chartInstance.update({
