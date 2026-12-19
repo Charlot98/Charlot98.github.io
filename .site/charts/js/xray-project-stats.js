@@ -1,8 +1,10 @@
 (function () {
   var PROJECTS = [
+    '头部',
+    '胸部',
     '腹部',
-    '颈部',
-    '体表肿物'
+    '脊柱',
+    '四肢'
   ];
   var EXCLUDED_DOCTORS = {
     '1号屋': true,
@@ -169,6 +171,9 @@
       var listHeader = listRows[0].map(function (h) { return String(h || '').trim(); });
       var idxListNo = listHeader.indexOf('医生编号');
       var idxListDoctor = listHeader.indexOf('医生');
+      if (idxListDoctor < 0) idxListDoctor = listHeader.indexOf('姓名');
+      var idxType = listHeader.indexOf('类型');
+      var idxStatus = listHeader.indexOf('状态');
       var idxListLevel = listHeader.indexOf('等级');
       for (var li = 1; li < listRows.length; li++) {
         var listCols = listRows[li];
@@ -176,6 +181,9 @@
         var doc = String(listCols[idxListDoctor] || '').trim();
         var lvl = idxListLevel >= 0 ? String(listCols[idxListLevel] || '').trim() : '';
         if (no === '00' || !doc || lvl === '不显示' || EXCLUDED_DOCTORS[doc]) continue;
+        if (idxType >= 0 && String(listCols[idxType] || '').trim() !== '医师') continue;
+        if (['离职', '不显示'].includes(String(listCols[idxStatus] || '').trim())) continue;
+        if (doctorOrder.includes(doc)) continue;
         doctorOrder.push(doc);
         doctorNumberMap[doc] = doctorNumberValue(no);
         doctorLevelMap[doc] = normalizeLevel(lvl);
@@ -198,9 +206,7 @@
       });
       var monthIndex = header.indexOf('年月');
       var projectIndex = header.indexOf('X线项目');
-      var doctorNumberIndex = header.indexOf('医生编号');
       var doctorIndex = header.indexOf('医生');
-      var levelIndex = header.indexOf('医生等级');
       var reportIndex = header.indexOf('报告数量');
       var auditIndex = header.indexOf('审核数量');
       if (
@@ -215,48 +221,31 @@
       }
 
       var rawRows = [];
-      var doctorSet = {};
       var monthSet = {};
 
       for (var i = 1; i < table.length; i++) {
         var row = table[i];
         var project = String(row[projectIndex] || '').trim();
         var doctor = String(row[doctorIndex] || '').trim();
-        var month = String(row[monthIndex] || '').trim();
+        var month = String(row[monthIndex] || '').trim().slice(0, 7);
         if (!doctor || !month || PROJECTS.indexOf(project) === -1) continue;
-        if (EXCLUDED_DOCTORS[doctor]) continue;
-
-        var level = levelIndex >= 0
-          ? String(row[levelIndex] || '').trim()
-          : '';
-        // 以医生列表等级为准（如康博 → 其它）
-        level = normalizeLevel(doctorLevelMap[doctor] || level);
-        doctorSet[doctor] = true;
-        doctorLevelMap[doctor] = level;
+        if (!doctorOrder.includes(doctor)) continue;
         monthSet[month] = true;
         rawRows.push({
           month: month,
           project: project,
           doctor: doctor,
-          doctorNumber: doctorNumberValue(row[doctorNumberIndex]),
-          level: level,
           report: numberValue(row[reportIndex]),
           audit: numberValue(row[auditIndex])
         });
       }
 
       var months = Object.keys(monthSet).sort();
-      // 主列表：预备/初级/中级/高级；「其它」等级（如康博）单独分区
       var listedDoctors = doctorOrder.filter(function (d) {
         return VALID_LEVELS[getDoctorLevel(d)];
       });
       var otherDoctors = doctorOrder.filter(function (d) {
         return !VALID_LEVELS[getDoctorLevel(d)];
-      });
-      Object.keys(doctorSet).forEach(function (d) {
-        if (doctorOrder.indexOf(d) === -1 && !EXCLUDED_DOCTORS[d]) {
-          otherDoctors.push(d);
-        }
       });
       var doctorNames = listedDoctors.concat(otherDoctors);
 
@@ -418,8 +407,6 @@
           if (!bucket[key]) return;
           bucket[key].report += row.report;
           bucket[key].audit += row.audit;
-          bucket[key].level = getDoctorLevel(row.doctor);
-          if (row.doctorNumber) bucket[key].doctorNumber = row.doctorNumber;
         });
 
         var byProject = {};
@@ -527,7 +514,7 @@
         downloadExcel(
           exportHeader,
           exportRows,
-          'X线项目数量_' + range.startMonth + '_' + range.endMonth + '.xlsx'
+          'X线报告与审核统计_' + range.startMonth + '_' + range.endMonth + '.xlsx'
         );
       };
 
