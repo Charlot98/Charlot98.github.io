@@ -17,7 +17,7 @@
       await loadScript(rootPath('js/supabase-config.js'));
       await loadScript(rootPath('js/supabase-client.js?v=20260912a'));
     }
-    if (!window.DashData) await loadScript(rootPath('js/data-source.js?v=20261219-xray8'));
+    if (!window.DashData) await loadScript(rootPath('js/data-source.js?v=20261219-remote1'));
   }
   async function guard() {
     try {
