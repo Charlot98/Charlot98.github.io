@@ -181,40 +181,48 @@
       const section = document.createElement('section');
       section.dataset.role = role;
       section.setAttribute('aria-label', role);
-      const header = document.createElement('header');
-      const title = document.createElement('h2');
+      const header = document.createElement('div');
+      header.className = 'filters';
+      const grades = document.createElement('div');
+      grades.className = 'filter-group';
+      const title = document.createElement('span');
+      title.className = 'filter-label';
       title.textContent = role + '（' + staff.length + '）';
+      grades.append(title);
+      const actions = document.createElement('span');
+      actions.className = 'doctor-actions';
       const button = document.createElement('button');
       button.type = 'button';
-      header.className = 'doctor-actions';
-      header.append(title, button);
-      section.append(header);
+      actions.append(button);
+      header.append(grades, actions);
+      const names = document.createElement('div');
+      names.className = 'doctor-checkbox-list-main';
+      section.append(header, names);
 
       const levels = [];
       for (const level of ['预备', '初级', '中级', '副高级', '高级', '其它']) {
         const members = staff.filter(person => person.level === level);
         if (!members.length) continue;
-        const row = document.createElement('div');
-        row.className = 'staff-row';
         const label = document.createElement('label');
-        label.className = 'staff-level';
+        label.className = 'chip';
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.className = 'level-filter';
         checkbox.value = level;
         checkbox.setAttribute('aria-label', level + role);
         label.append(checkbox, level);
-        const names = document.createElement('div');
-        names.className = 'staff-names';
-        const inputs = members.map(person => addPerson(names, person));
-        inputs.forEach(input => { input.checked = true; });
+        grades.append(label);
+        const inputs = members.map(person => {
+          const input = addPerson(names, person);
+          input.checked = true;
+          input.parentElement.title = level + role;
+          return input;
+        });
         checkbox.addEventListener('change', () => {
           inputs.forEach(input => { input.checked = checkbox.checked; });
         });
         levels.push({ checkbox, inputs });
         choices.push(...inputs);
-        row.append(label, names);
-        section.append(row);
       }
 
       function syncSelection() {
@@ -223,7 +231,9 @@
           checkbox.checked = count === inputs.length;
           checkbox.indeterminate = count > 0 && count < inputs.length;
         }
-        button.textContent = levels.every(item => item.checkbox.checked) ? '取消全选' : '全选';
+        const all = levels.every(item => item.checkbox.checked);
+        button.textContent = all ? '取消全选' : '全选';
+        button.setAttribute('aria-pressed', String(all));
         button.setAttribute('aria-label', button.textContent + role);
       }
       button.addEventListener('click', () => {
