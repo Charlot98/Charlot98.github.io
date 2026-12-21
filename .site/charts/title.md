@@ -17,7 +17,9 @@
   - [个人（入职时长）](pages/mri/mri2.html)  
   - [报告及审核数](pages/mri/project_stats.html)
 - X 线
+  - [拍摄人员（正常日期）](pages/xray/daily.html)
+  - [拍摄人员（入职时长）](pages/xray/daily.html?axis=tenure)
   - [项目数量](pages/xray/xray.html)
 - 门诊
   - [挂号接诊量（停止更新）](pages/outpatient/outpatient.html)  
-- [使用指南](pages/ultrasound/guide.html)  
+- [使用指南](pages/ultrasound/guide.html)

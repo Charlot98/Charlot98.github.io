@@ -70,7 +70,7 @@
     function isActiveItem(href) {
       var itemUrl = new URL(href, document.baseURI);
       var itemPath = itemUrl.pathname.replace(/\/+$/, '').toLowerCase();
-      if (itemPath === activePath && /\/ct\/daily\.html$/.test(itemPath)) {
+      if (itemPath === activePath && /\/(ct|xray)\/daily\.html$/.test(itemPath)) {
         return (itemUrl.searchParams.get('axis') === 'tenure') ===
           (activeUrl.searchParams.get('axis') === 'tenure');
       }

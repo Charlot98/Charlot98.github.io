@@ -346,7 +346,25 @@
     });
   }
 
+  // Shooting includes assistants. Keep this roster separate from the physician-only charts.
+  async function loadXrayDaily() {
+    var [staff, rows] = await Promise.all([
+      fetchAll(rosterSpec),
+      fetchAll({ table: 'xray_shooting_daily_stats', order: 'stat_date', columns: {
+        stat_date: '日期', doctor_name: '姓名', shot_count: '拍摄量', exposure_count: '曝光量'
+      }})
+    ]);
+    var roster = new Map();
+    staff.forEach(function (person) {
+      if (person.dashboard_hidden || person.doctor_level === '不显示' ||
+          !['医师', '助理'].includes(person.doctor_type)) return;
+      roster.set(person.doctor_name, { '等级': person.doctor_level, '入职时间': person.hire_date });
+    });
+    return { roster: roster, rows: rows };
+  }
+
   global.DashData = {
+    loadXrayDaily: loadXrayDaily,
     loadCSV: load,
     loadPersonalCSV: loadPersonalCSV,
     clearCache: clearCache,

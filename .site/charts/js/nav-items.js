@@ -37,6 +37,8 @@ window.NAV_SECTIONS = [
     title: 'X 线',
     icon: 'XR',
     items: [
+      { href: 'pages/xray/daily.html', cat: '工作量', text: '拍摄人员（正常日期）' },
+      { href: 'pages/xray/daily.html?axis=tenure', cat: '工作量', text: '拍摄人员（入职时长）' },
       { href: 'pages/xray/xray.html', cat: '项目', text: '报告与审核统计' }
     ]
   },
