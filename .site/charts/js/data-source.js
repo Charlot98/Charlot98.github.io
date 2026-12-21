@@ -358,7 +358,9 @@
     staff.forEach(function (person) {
       if (person.dashboard_hidden || person.doctor_level === '不显示' ||
           !['医师', '助理'].includes(person.doctor_type)) return;
-      roster.set(person.doctor_name, { '等级': person.doctor_level, '入职时间': person.hire_date });
+      roster.set(person.doctor_name, {
+        '类型': person.doctor_type, '等级': person.doctor_level, '入职时间': person.hire_date
+      });
     });
     return { roster: roster, rows: rows };
   }

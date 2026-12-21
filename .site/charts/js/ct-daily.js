@@ -159,6 +159,104 @@
     };
   }
 
+  function addPerson(container, { name, level }) {
+    const label = document.createElement('label');
+    label.className = 'doctor-checkbox-label';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.className = 'doctor-filter';
+    input.dataset.level = level;
+    input.value = name;
+    label.append(input, name);
+    container.append(label);
+    return input;
+  }
+
+  function buildXrayFilters(list, roster, groups, render) {
+    const choices = [];
+    const people = [...groups.main, ...groups.other];
+    for (const role of ['助理', '医师']) {
+      const staff = people.filter(person => roster.get(person.name)['类型'] === role);
+      if (!staff.length) continue;
+      const section = document.createElement('section');
+      section.dataset.role = role;
+      section.setAttribute('aria-label', role);
+      const header = document.createElement('header');
+      const title = document.createElement('h2');
+      title.textContent = role + '（' + staff.length + '）';
+      const button = document.createElement('button');
+      button.type = 'button';
+      header.className = 'doctor-actions';
+      header.append(title, button);
+      section.append(header);
+
+      const levels = [];
+      for (const level of ['预备', '初级', '中级', '副高级', '高级', '其它']) {
+        const members = staff.filter(person => person.level === level);
+        if (!members.length) continue;
+        const row = document.createElement('div');
+        row.className = 'staff-row';
+        const label = document.createElement('label');
+        label.className = 'staff-level';
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'level-filter';
+        checkbox.value = level;
+        checkbox.setAttribute('aria-label', level + role);
+        label.append(checkbox, level);
+        const names = document.createElement('div');
+        names.className = 'staff-names';
+        const inputs = members.map(person => addPerson(names, person));
+        inputs.forEach(input => { input.checked = true; });
+        checkbox.addEventListener('change', () => {
+          inputs.forEach(input => { input.checked = checkbox.checked; });
+        });
+        levels.push({ checkbox, inputs });
+        choices.push(...inputs);
+        row.append(label, names);
+        section.append(row);
+      }
+
+      function syncSelection() {
+        for (const { checkbox, inputs } of levels) {
+          const count = inputs.filter(input => input.checked).length;
+          checkbox.checked = count === inputs.length;
+          checkbox.indeterminate = count > 0 && count < inputs.length;
+        }
+        button.textContent = levels.every(item => item.checkbox.checked) ? '取消全选' : '全选';
+        button.setAttribute('aria-label', button.textContent + role);
+      }
+      button.addEventListener('click', () => {
+        const select = !levels.every(item => item.checkbox.checked);
+        for (const { inputs } of levels) inputs.forEach(input => { input.checked = select; });
+        syncSelection();
+        render();
+      });
+      section.addEventListener('change', syncSelection);
+      syncSelection();
+      list.append(section);
+    }
+    return choices;
+  }
+
+  function buildCTFilters(list, groups) {
+    const choices = [];
+    for (const [group, people] of Object.entries(groups)) {
+      if (!people.length) continue;
+      const row = document.createElement('div');
+      row.className = 'doctor-checkbox-list-' + group;
+      if (group === 'other') {
+        const heading = document.createElement('div');
+        heading.className = 'doctor-checkbox-other-title';
+        heading.textContent = '其它';
+        row.append(heading);
+      }
+      for (const person of people) choices.push(addPerson(row, person));
+      list.append(row);
+    }
+    return choices;
+  }
+
   async function main() {
     const metricSelect = document.getElementById('xray-metric');
     const xray = !!metricSelect;
@@ -212,32 +310,8 @@
     start.max = end.max = inputValue(max);
     start.value = inputValue(tenure ? min : Math.max(min, max - 29 * DAY));
     end.value = inputValue(tenure ? Math.min(max, min + 365) : max);
-    const levels = [...document.querySelectorAll('.level-filter')];
-    const choices = [];
-    for (const [group, people] of Object.entries(doctorGroups(roster, points, xray))) {
-      if (!people.length) continue;
-      const row = document.createElement('div');
-      row.className = 'doctor-checkbox-list-' + group;
-      if (group === 'other') {
-        const heading = document.createElement('div');
-        heading.className = 'doctor-checkbox-other-title';
-        heading.textContent = '其它';
-        row.append(heading);
-      }
-      for (const {name, level} of people) {
-        const label = document.createElement('label');
-        label.className = 'doctor-checkbox-label';
-        const input = document.createElement('input');
-        input.type = 'checkbox';
-        input.className = 'doctor-filter';
-        input.dataset.level = level;
-        input.value = name;
-        label.append(input, name);
-        choices.push(input);
-        row.append(label);
-      }
-      list.append(row);
-    }
+    const groups = doctorGroups(roster, points, xray);
+    const choices = xray ? buildXrayFilters(list, roster, groups, render) : buildCTFilters(list, groups);
 
     const xAxis = { type: tenure ? 'linear' : 'datetime', title: { text: axisLabel } };
     const yAxis = { min: 0, allowDecimals: false, title: { text: xray ? '张' : '份数' } };
@@ -335,6 +409,18 @@
       scatter.redraw();
       columns.redraw();
     }
+    [start, end, list].forEach(field => field.addEventListener('change', render));
+    document.getElementById('daily-reset').addEventListener('click', () => {
+      start.value = inputValue(min);
+      end.value = inputValue(max);
+      render();
+    });
+    if (xray) {
+      metricSelect.addEventListener('change', render);
+      render();
+      return;
+    }
+    const levels = [...document.querySelectorAll('.level-filter')];
     const toggle = initDoctorSelectionToggle({
       button: document.getElementById('doctor-select-all'),
       getCheckboxes: () => choices.filter(c => c.dataset.level !== '其它'),
@@ -354,13 +440,6 @@
       render();
     }
     levels.forEach(c => c.addEventListener('change', applyLevels));
-    if (metricSelect) metricSelect.addEventListener('change', render);
-    [start, end, list].forEach(field => field.addEventListener('change', render));
-    document.getElementById('daily-reset').addEventListener('click', () => {
-      start.value = inputValue(min);
-      end.value = inputValue(max);
-      render();
-    });
     applyLevels();
   }
   main().catch(error => {

@@ -84,3 +84,64 @@
   padding-top: 8px;
   border-top: 1px dashed #e5e7eb;
 }
+
+.page-workload .xray-staff #doctor-checkboxes {
+  max-height: none;
+  overflow: visible;
+  padding-top: 0;
+}
+
+.xray-staff section + section {
+  margin-top: 10px;
+}
+
+.xray-staff header.doctor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #dbe2ea;
+  margin-bottom: 4px;
+}
+
+.xray-staff h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.xray-staff .staff-row {
+  display: grid;
+  grid-template-columns: 6em minmax(0, 1fr);
+  gap: 8px;
+}
+
+.xray-staff .staff-level {
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.xray-staff .staff-level input {
+  margin: 0 5px 0 0;
+  vertical-align: middle;
+}
+
+.xray-staff .staff-names {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(7em, 100%), 1fr));
+}
+
+@media (max-width: 760px) {
+  .page-workload .xray-staff {
+    padding: 0 0 12px;
+  }
+  .xray-staff .staff-row {
+    grid-template-columns: 5em minmax(0, 1fr);
+    line-height: 2.2;
+    gap: 4px;
+  }
+  .xray-staff .staff-names {
+    grid-template-columns: repeat(auto-fill, minmax(min(6.5em, 100%), 1fr));
+  }
+}

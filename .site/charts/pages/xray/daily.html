@@ -8,8 +8,8 @@
   <link rel="icon" href="statistics.png" type="image/png">
   <link rel="stylesheet" href="css/common.css?v=20261219-minimal">
   <link rel="stylesheet" href="css/vets.css?v=20260801a">
-  <link rel="stylesheet" href="css/ct_mri.css?v=20260731">
-  <script src="js/auth.js?v=20261221-xray"></script>
+  <link rel="stylesheet" href="css/ct_mri.css?v=20261221-roles">
+  <script src="js/auth.js?v=20261221-roles"></script>
   <script src="js/nav-items.js?v=20261221-xray"></script>
   <script src="js/nav-sidebar.js?v=20261221-xray"></script>
   <script src="js/highcharts.js"></script>
@@ -45,25 +45,12 @@
         <button id="daily-reset" type="button">全部范围</button>
       </div>
     </div>
-    <div class="filters">
-      <div class="filter-group">
-        <span class="filter-label">人员等级：</span>
-        <label class="chip"><input type="checkbox" class="level-filter" value="预备" checked> 预备</label>
-        <label class="chip"><input type="checkbox" class="level-filter" value="初级" checked> 初级</label>
-        <label class="chip"><input type="checkbox" class="level-filter" value="中级" checked> 中级</label>
-        <label class="chip"><input type="checkbox" class="level-filter" value="副高级" checked> 副高级</label>
-        <label class="chip"><input type="checkbox" class="level-filter" value="高级" checked> 高级</label>
-      </div>
-      <div class="filter-group filter-group-doctors">
-        <span class="doctor-actions"><button id="doctor-select-all" type="button">全选</button></span>
-      </div>
-    </div>
-    <div class="doctor-select-section"><div id="doctor-checkboxes"></div></div>
+    <div class="doctor-select-section xray-staff"><div id="doctor-checkboxes"></div></div>
     <div class="page-header page-header-vets"><div class="page-title" id="daily-title">X 线拍摄人员工作量</div></div>
     <p class="chart-data-source" id="daily-status" role="status">正在加载…</p>
     <div id="daily-scatter" class="chart-container chart-vets-main"></div>
     <div id="daily-columns" class="chart-container chart-vets-total"></div>
   </main>
-  <script src="js/ct-daily.js?v=20261221-xray"></script>
+  <script src="js/ct-daily.js?v=20261221-roles"></script>
 </body>
 </html>
