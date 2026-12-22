@@ -1,7 +1,8 @@
 import { configureUltrasound, allocateUltrasoundReports, roomRosterEntries, supervisionPairs, canMoveSupervisedAssignment, supervisionLayoutValid, displayReportName, reportRosterEntryText } from "./ultrasound-supervision.js?v=6";
 const columns = [
   ["xray-report", "X线报告"], ["xray-teaching", "X线带教"],
-  ["xray-shooting", "X线拍摄"], ["xray-shooting-east", "X线拍摄（东区）"],
+  ["xray-shooting", "X线拍摄"],
+  ["xray-report-east", "X线报告（东区）"], ["xray-shooting-east", "X线拍摄（东区）"],
   ["ct-review", "CT/MRI审核"], ["ct-report", "CT/MRI报告"], ["ct-report-east", "CT/MRI报告（东区）"],
   ["ct-scan-teaching", "客服/带教"],
   ["ct-scan", "CT/MRI扫查"], ["ct-scan-east", "CT/MRI扫查（东区）"],
@@ -15,11 +16,11 @@ const columns = [
   ["rest", "普休"], ["no-night", "不夜"],
 ];
 const eastColumnIds = new Set([
-  "xray-shooting-east", "ct-scan-east", "ct-report-east", "us-room-1-east", "us-room-2-east", "us-echo-east", "us-coordination-east",
+  "xray-report-east", "xray-shooting-east", "ct-scan-east", "ct-report-east", "us-room-1-east", "us-room-2-east", "us-echo-east", "us-coordination-east",
   "night-east",
 ]);
-// 东区CT报告与东区夜班仅用于2027年起的周期，旧周期的表格和导出不增加空列。
-const rules2027OnlyColumns = new Set(["ct-report-east", "night-east"]);
+// 东区X线报告、CT报告与夜班仅用于2027年起的周期，旧周期的表格和导出不增加空列。
+const rules2027OnlyColumns = new Set(["xray-report-east", "ct-report-east", "night-east"]);
 // 表格与Excel共用岗位配色；同类东区列使用更深的色阶。
 const tableColumnPalette = {
   xray: { west: "#fcf8ed", east: "#f2e4c5", westHeader: "#f3e8cc", eastHeader: "#e8d4a5" },
@@ -524,7 +525,7 @@ function renderTable(dateKeys = null) {
       const { date, day, weekday } = dateLabel(dateKey);
       const weekend = date.getDay() === 0 || date.getDay() === 6;
       const weekEnd = date.getDay() === 0 && index < dates.length - 1;
-      const cells = paneColumns.map(([id]) => {
+      const cells = paneColumns.map(([id], columnIndex) => {
         if (id === extraColumnsToggleId) {
           return `<td class="extra-toggle-cell" title="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}"></td>`;
         }
@@ -542,7 +543,7 @@ function renderTable(dateKeys = null) {
         const content = entries.map((entry) => entry.length > 1
           ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
           : chip(entry[0])).join("");
-        return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${!campusOfColumn(id) ? "shared-cell" : ""} ${id === "xray-shooting-east" ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+        return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${!campusOfColumn(id) ? "shared-cell" : ""} ${isEast && columnIndex === 0 ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
       }).join("");
       const subtitle = closureLabel(dateKey) || weekday;
       const rowContent = isDates ? `<th scope="row"><strong>${day}</strong><span>${subtitle}</span></th>` : cells;
@@ -904,7 +905,7 @@ function manualColumnFor(person, mode) {
       if (mode === "us") return east ? "us-coordination-east" : coordinationColumnFor(person);
       return (mode === "ct" ? "ct-scan" : "xray-shooting") + (east ? "-east" : "");
     }
-    if (mode === "xray") return east ? "" : "xray-report";
+    if (mode === "xray") return east ? "xray-report-east" : "xray-report";
     if (mode === "ct") return east ? "ct-report-east" : groupByPerson.get(person) === "高级医师" ? "ct-review" : "ct-report";
     return east ? "us-room-1-east" : "us-room-1";
   }
