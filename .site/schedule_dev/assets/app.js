@@ -203,6 +203,14 @@ function coordinationCapacity(dateKey) {
   return weekday === 0 || weekday === 6 ? 6 : 5;
 }
 
+function xrayReportConflictColumns(dateKey) {
+  if (!isRules2027Period()) return [];
+  const day = schedule[dateKey] || {};
+  const ids = ["xray-report", "xray-report-east"];
+  const count = ids.reduce((total, id) => total + (day[id]?.length || 0), 0);
+  return count > 1 ? ids.filter(id => day[id]?.length) : [];
+}
+
 function overCapacityColumns(dateKey) {
   const day = schedule[dateKey] || {};
   const columns = Object.entries(isRules2027Period() ? dailyCaps2027 : assistantDailyCaps)
@@ -525,6 +533,7 @@ function renderTable(dateKeys = null) {
       const { date, day, weekday } = dateLabel(dateKey);
       const weekend = date.getDay() === 0 || date.getDay() === 6;
       const weekEnd = date.getDay() === 0 && index < dates.length - 1;
+      const reportConflicts = xrayReportConflictColumns(dateKey);
       const cells = paneColumns.map(([id], columnIndex) => {
         if (id === extraColumnsToggleId) {
           return `<td class="extra-toggle-cell" title="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}"></td>`;
@@ -543,7 +552,10 @@ function renderTable(dateKeys = null) {
         const content = entries.map((entry) => entry.length > 1
           ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
           : chip(entry[0])).join("");
-        return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${!campusOfColumn(id) ? "shared-cell" : ""} ${isEast && columnIndex === 0 ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+        const reportConflict = reportConflicts.includes(id);
+        const cellTitle = isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"`
+          : reportConflict ? 'title="东、西区X线报告合计每天最多1人"' : "";
+        return `<td data-date="${dateKey}" data-column="${id}" ${cellTitle} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${!campusOfColumn(id) ? "shared-cell" : ""} ${isEast && columnIndex === 0 ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''} ${reportConflict ? 'xray-report-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
       }).join("");
       const subtitle = closureLabel(dateKey) || weekday;
       const rowContent = isDates ? `<th scope="row"><strong>${day}</strong><span>${subtitle}</span></th>` : cells;
@@ -1972,6 +1984,7 @@ function renderHeatmap() {
   const shiftLabels = Object.fromEntries(columns.map(([id, label]) => [id, tableColumnLabel(id, label)]));
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
+  const reportConflictsByDate = new Map(heatmapDates.map(dateKey => [dateKey, xrayReportConflictColumns(dateKey)]));
   const dateLabelByKey = new Map(heatmapDates.map((dateKey) => [dateKey, dateLabel(dateKey)]));
   const fixedMarks = fixedAnnotationsForDates(heatmapDates);
   const points = visiblePeople.flatMap((person, personIndex) => heatmapDates.map((dateKey, dateIndex) => {
@@ -2005,6 +2018,7 @@ function renderHeatmap() {
     const searchMatched = searchMatchedPeople.has(person);
     const hasWhiteConflict = !campusHidden && whiteShiftIdsFor(person, dateKey).length > 1;
     const nightShiftColor = !campusHidden && hasDepartmentNight(shifts) ? nightShiftColors[category] : "";
+    const reportConflict = reportConflictsByDate.get(dateKey).some(id => shifts.includes(id));
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
@@ -2013,6 +2027,7 @@ function renderHeatmap() {
       request && (clash || request !== "annual-leave") && { level: clash ? "danger" : "warn", text: describePreference(request) + "申请" +
         (clash ? "，与原标注“" + describePreference(original) + "”重叠，待核" : "") },
       hasWhiteConflict && { level: "danger", text: "同日多白班" },
+      reportConflict && { level: "danger", text: "东、西区X线报告合计每天最多1人" },
       parsed.content === "rest" && !restHonored && { level: "danger", text: "普休未满足" },
       ...overCapacityShifts.map((columnId) => ({
         level: "danger",
@@ -2041,7 +2056,7 @@ function renderHeatmap() {
       color: clash ? "#ffbf80" : campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
         : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "rgba(0, 0, 0, 0)"
           : nightShiftColor || colors[category],
-      className: pointClassName,
+      className: reportConflict ? `${pointClassName} xray-report-conflict` : pointClassName,
       dataLabels: { color: heatmapLabelColor(nightShiftColor ? "night" : category, hasWhiteConflict || overCapacityShifts.length > 0 || (parsed.content === "rest" && !restHonored)) },
       custom: {
         person,
