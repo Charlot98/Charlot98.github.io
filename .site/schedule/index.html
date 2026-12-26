@@ -15,14 +15,12 @@
     <title>科室排班总览</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=56" />
+    <link rel="stylesheet" href="./assets/styles.css?v=89" />
   </head>
   <body>
+    <p class="schedule-background-title">科室排班总览</p>
     <main class="app-shell">
       <header class="page-header">
-        <div>
-          <h1>排班总览</h1>
-        </div>
         <div class="header-actions">
           <div class="presence-card" id="presence-card" aria-label="正在编辑的人员">
             <span>正在编辑</span>
@@ -48,16 +46,17 @@
           <span>排班版本</span>
           <select id="version-select" aria-label="选择排班版本"></select>
         </label>
+        <button class="secondary-button" id="rename-version-button" type="button" hidden>重命名</button>
         <button class="secondary-button" id="delete-version-button" type="button" hidden>删除此版本</button>
         <button class="secondary-button" id="recycle-bin-button" type="button" hidden>回收站</button>
-        <label class="search-field">
-          <span>查找人员 <kbd>Ctrl/⌘ K</kbd></span>
-          <input id="person-search" type="search" placeholder="姓名 / 缩写 / 拼音" autocomplete="off" />
+        <label class="search-field search-inline">
+          <i class="search-icon" aria-hidden="true"></i>
+          <input id="person-search" type="search" aria-label="搜索人员（姓名、缩写或拼音）" placeholder="姓名 / 缩写 / 拼音（Ctrl/⌘ K）" autocomplete="off" />
         </label>
         <button class="secondary-button history-button" id="undo-button" type="button" disabled aria-label="撤回" title="撤回（Ctrl+Z 或 ⌘Z）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button class="secondary-button history-button" id="redo-button" type="button" disabled aria-label="恢复" title="恢复（Ctrl+Shift+Z、⌘Shift+Z 或 Ctrl+Y）">
+        <button class="secondary-button history-button" id="redo-button" type="button" disabled aria-label="恢复" title="恢复（Ctrl+Y、⌘Y、Ctrl+Shift+Z 或 ⌘Shift+Z）">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button class="secondary-button save-button" id="save-version-button" type="button">保存为新版本</button>
@@ -67,61 +66,62 @@
         <button class="secondary-button ics-button" id="ics-export-button" type="button">导出个人日历</button>
         <div class="summary" aria-label="排班摘要">
           <div><span>人员</span><strong id="people-count">44</strong></div>
-          <div><span>工种</span><strong>17</strong></div>
+          <div><span>工种</span><strong id="role-count">22</strong></div>
           <div><span>天数</span><strong id="day-count">28</strong></div>
         </div>
       </section>
 
       <section class="panel" id="table-view" aria-label="排班总表">
         <header class="panel-header">
-          <p id="table-filter-state">拖动姓名换班</p>
+          <p id="table-filter-state" aria-live="polite"></p>
+          <div class="table-actions">
+            <div class="campus-switch" role="group" aria-label="总表院区显示">
+              <button type="button" data-table-campus="all" aria-pressed="true">全部</button>
+              <button type="button" data-table-campus="west" aria-pressed="false">西区</button>
+              <button type="button" data-table-campus="east" aria-pressed="false">东区</button>
+            </div>
+          </div>
         </header>
         <div class="table-scroll">
-          <table id="schedule-table">
-            <thead></thead>
-            <tbody></tbody>
-          </table>
+          <div id="schedule-table" class="campus-tables">
+            <table data-schedule-pane="dates" aria-label="排班日期"><thead></thead><tbody></tbody></table>
+            <table data-schedule-pane="west" aria-label="西区及公共岗位"><thead></thead><tbody></tbody></table>
+            <table data-schedule-pane="east" aria-label="东区岗位"><thead></thead><tbody></tbody></table>
+          </div>
         </div>
       </section>
 
       <section class="panel" id="heatmap-view" aria-label="人员排班热力图">
         <header class="panel-header heatmap-header">
-          <div class="heatmap-meta">
-            <p id="heatmap-swap-status">点格换班</p>
-            <div class="streak-legend" aria-label="连续工作提示">
-              <span><i class="streak-six"></i>连上6天</span>
-              <span><i class="streak-over"></i>连上&gt;6天</span>
-              <span><i class="night-streak"></i>连夜≥3天</span>
-              <span><i class="weekend-night"></i>双周末夜班</span>
-              <span><i class="quota-week"></i>周班数异常</span>
-            </div>
-          </div>
-          <div class="annotation-buttons" role="group" aria-label="热力图操作">
-            <button class="shift-label-toggle" type="button" data-swap-mode="white" aria-pressed="true">换白班</button>
-            <button class="shift-label-toggle" type="button" data-swap-mode="night" aria-pressed="false">换夜班</button>
-            <button class="shift-label-toggle" id="shift-label-toggle" type="button" aria-pressed="false">显示标签</button>
-          </div>
-        </header>
-        <div class="annotation-toolbar" aria-label="热力图标注工具">
-          <div class="annotation-heading">
-            <strong>标注排班</strong>
-            <span id="annotation-status" aria-live="polite"></span>
-          </div>
-          <div class="annotation-buttons" id="annotation-buttons">
+          <div class="annotation-buttons" id="annotation-buttons" aria-label="热力图标注工具">
             <button type="button" class="annotation-blue" data-annotation="night">夜班</button>
             <button type="button" class="annotation-blue" data-annotation="xray">X线</button>
             <button type="button" class="annotation-blue" data-annotation="us">超声</button>
             <button type="button" class="annotation-blue" data-annotation="ct">CT/MRI</button>
-            <button type="button" class="annotation-yellow" data-annotation="outpatient">门诊白班</button>
+            <button type="button" class="annotation-yellow" data-annotation="outpatient">门诊</button>
             <button type="button" class="annotation-yellow" data-annotation="outpatient-night">门诊夜班</button>
             <button type="button" class="annotation-yellow" data-annotation="outpatient-follow">跟诊</button>
             <button type="button" class="annotation-yellow" data-annotation="annual-leave">年假</button>
             <button type="button" data-annotation="rest">普休</button>
             <button type="button" class="annotation-yellow" data-annotation="expansion">拓展</button>
-            <button type="button" data-annotation="no-night">不夜</button>
             <button type="button" class="annotation-yellow" data-annotation="management">管理</button>
-            <button type="button" class="annotation-blank" data-annotation="blank">空白</button>
+            <button type="button" class="annotation-blank" data-annotation="blank">删除排班</button>
           </div>
+          <div class="heatmap-actions">
+            <div class="campus-switch" role="group" aria-label="换班类型">
+              <button type="button" data-swap-mode="white" aria-pressed="true">换白班</button>
+              <button type="button" data-swap-mode="night" aria-pressed="false">换夜班</button>
+            </div>
+            <div class="campus-switch" role="group" aria-label="热力图院区显示">
+              <button type="button" data-heatmap-campus="all" aria-pressed="true">全部</button>
+              <button type="button" data-heatmap-campus="west" aria-pressed="false">西区</button>
+              <button type="button" data-heatmap-campus="east" aria-pressed="false">东区</button>
+            </div>
+          </div>
+        </header>
+        <div class="heatmap-status-bar">
+          <p id="heatmap-swap-status" aria-live="polite"></p>
+          <span id="annotation-status" aria-live="polite"></span>
         </div>
         <div class="heatmap-scroll">
           <div id="heatmap"></div>
@@ -150,6 +150,17 @@
         </div>
       </section>
 
+      <section class="panel" id="campus-chart-view" aria-label="东区、西区上班次数统计">
+        <header class="panel-header">
+          <div>
+            <h2>东区 / 西区上班次数</h2>
+          </div>
+        </header>
+        <div class="campus-chart-scroll">
+          <div id="campus-chart"></div>
+        </div>
+      </section>
+
     </main>
     <div class="loading-screen" id="loading-screen" aria-live="polite">正在载入排班数据…</div>
     <div class="recycle-overlay" id="recycle-overlay" hidden>
@@ -158,13 +169,13 @@
         <ul id="recycle-list"></ul>
       </section>
     </div>
-    <script src="./assets/highcharts.js"></script>
-    <script src="./assets/heatmap.js"></script>
-    <script src="./assets/exceljs.min.js"></script>
-    <script src="./assets/supabase-config.js"></script>
-    <script src="./assets/schedule-api.js?v=15"></script>
-    <script src="./assets/comments.js?v=2"></script>
-    <script src="./assets/rules.js?v=3"></script>
-    <script type="module" src="./assets/app.js?v=160"></script>
+    <script defer src="./assets/highcharts.js"></script>
+    <script defer src="./assets/heatmap.js"></script>
+    <script defer src="./assets/supabase-config.js"></script>
+    <script defer src="./assets/dialogs.js?v=1"></script>
+    <script defer src="./assets/schedule-api.js?v=19"></script>
+    <script defer src="./assets/comments.js?v=5"></script>
+    <script defer src="./assets/rules.js?v=6"></script>
+    <script type="module" src="./assets/app.js?v=194"></script>
   </body>
 </html>

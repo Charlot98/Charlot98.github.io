@@ -1,15 +1,67 @@
 import { configureUltrasound, allocateUltrasoundReports, roomRosterEntries, supervisionPairs, canMoveSupervisedAssignment, supervisionLayoutValid, displayReportName, reportRosterEntryText } from "./ultrasound-supervision.js?v=6";
 const columns = [
-  ["xray-report", "X线报告"], ["xray-teaching", "X线带教"], ["xray-shooting", "X线拍摄"],
-  ["ct-review", "CT/MRI审核"], ["ct-report", "CT/MRI报告"],
-  ["ct-scan-teaching", "客服/带教"], ["ct-scan", "CT/MRI扫查"],
-  ["us-room-1", "超声一号屋"], ["us-room-2", "超声二号屋"],
-  ["us-room-3", "超声三号屋"], ["us-room-4", "超声四号屋"],
-  ["us-report", "超声报告"], ["us-coordination-teaching", "超声统筹带教"],
-  ["us-new-coordination", "超声新人统筹"], ["night", "夜班"],
+  ["xray-report", "X线报告"], ["xray-teaching", "X线带教"],
+  ["xray-shooting", "X线拍摄"],
+  ["xray-report-east", "X线报告（东区）"], ["xray-shooting-east", "X线拍摄（东区）"],
+  ["ct-review", "CT/MRI审核"], ["ct-report", "CT/MRI报告"], ["ct-report-east", "CT/MRI报告（东区）"],
+  ["ct-scan-teaching", "客服/带教"],
+  ["ct-scan", "CT/MRI扫查"], ["ct-scan-east", "CT/MRI扫查（东区）"],
+  ["us-room-1", "超声1号屋"], ["us-room-1-east", "超声1号屋（东区）"],
+  ["us-room-2", "超声2号屋"], ["us-room-2-east", "超声2号屋（东区）"], ["us-room-3", "超声3号屋"],
+  ["us-room-4", "超声4号屋"], ["us-echo-east", "心超屋（东区）"],
+  ["us-report", "超声报告"],
+  ["us-coordination-teaching", "超声统筹带教"], ["us-coordination-east", "超声统筹（东区）"],
+  ["us-new-coordination", "超声新人统筹"], ["night", "夜班"], ["night-east", "夜班（东区）"],
   ["outpatient", "门诊白班/跟诊"], ["outpatient-night", "门诊夜班"], ["management", "管理"], ["annual-leave", "年假"], ["expansion", "拓展"],
   ["rest", "普休"], ["no-night", "不夜"],
 ];
+const eastColumnIds = new Set([
+  "xray-report-east", "xray-shooting-east", "ct-scan-east", "ct-report-east", "us-room-1-east", "us-room-2-east", "us-echo-east", "us-coordination-east",
+  "night-east",
+]);
+// 东区X线报告、CT报告与夜班仅用于2027年起的周期，旧周期的表格和导出不增加空列。
+const rules2027OnlyColumns = new Set(["xray-report-east", "ct-report-east", "night-east"]);
+// 表格与Excel共用岗位配色；同类东区列使用更深的色阶。
+const tableColumnPalette = {
+  xray: { west: "#fcf8ed", east: "#f2e4c5", westHeader: "#f3e8cc", eastHeader: "#e8d4a5" },
+  ct: { west: "#f0f5fb", east: "#dbe7f4", westHeader: "#dce8f6", eastHeader: "#bfd2e9" },
+  us: { west: "#f1f5ee", east: "#dde7d6", westHeader: "#e1ebda", eastHeader: "#c4d7b7" },
+  night: { west: "#f5f1fa", east: "#e6dcf2", westHeader: "#e6ddf2", eastHeader: "#d2c1e5" },
+};
+
+function campusOfColumn(columnId) {
+  if (eastColumnIds.has(columnId)) return "east";
+  if (/^(xray|ct|us)-/.test(columnId) || columnId === "night") return "west";
+  return null;
+}
+
+function tableColumnModality(columnId) {
+  if (columnId === "night" || columnId === "night-east" || columnId === "outpatient-night") return "night";
+  return columnId.match(/^(xray|ct|us)-/)?.[1] || null;
+}
+
+function tableColumnFill(columnId) {
+  return tableColumnPalette[tableColumnModality(columnId)]?.[campusOfColumn(columnId) || "west"] || "";
+}
+
+function tableColumnHeaderFill(columnId) {
+  return tableColumnPalette[tableColumnModality(columnId)]?.[`${campusOfColumn(columnId) || "west"}Header`] || "";
+}
+
+function tableColumnLabel(columnId, label) {
+  const campus = campusOfColumn(columnId);
+  if (!campus) return label;
+  return `${label.replace(/（[东西]区）$/, "")}（${campus === "east" ? "东区" : "西区"}）`;
+}
+/** 旧版「同列+院区标记」→ 东区独立列 */
+const legacyEastColumnMap = {
+  "xray-shooting": "xray-shooting-east",
+  "ct-scan": "ct-scan-east",
+  "us-room-1": "us-room-1-east",
+  "us-room-4": "us-echo-east",
+  "us-coordination-teaching": "us-coordination-east",
+  "us-new-coordination": "us-coordination-east",
+};
 
 // 人员名单属于敏感信息，只保存在云端，登录后由 applyRoster 载入。
 let groups = [];
@@ -27,7 +79,9 @@ let xrayTeachingFirstYear = new Set();
 let fixedAnnotationRules = [];
 let weeklyQuotas = {};
 let quotaExceptionKeys = new Set();
+let latestRoster = null;
 function applyRoster(roster) {
+  latestRoster = cloneData(roster || {});
   weeklyQuotas = roster.weeklyQuotas || {};
   quotaExceptionKeys = new Set((roster.quotaExceptions || []).map(({ person, weekStart }) => `${person}::${weekStart}`));
   groups = roster.groups || [];
@@ -82,7 +136,7 @@ const fixedAnnotationDisplay = {
   management: { marker: "管", category: "other", label: "管理" },
   outpatient: { marker: "门", category: "other", label: "门诊白班" },
   "outpatient+night": { marker: "门夜", category: "outpatient-double", label: "门诊白班＋门诊夜班" },
-  day: { marker: "班", category: "day", label: "固定出勤" },
+  day: { marker: "班", category: "none", label: "固定出勤" },
 };
 
 function fixedAnnotationsForDates(dateKeys) {
@@ -118,16 +172,48 @@ const assistantDailyCaps = {
   "xray-shooting": 2,
   "ct-scan-teaching": 1,
   "ct-scan": 2,
+  "ct-scan-east": 1,
+  "xray-shooting-east": 2,
+  "us-coordination-east": 1,
+};
+const dailyCaps2027 = {
+  "ct-scan": 2, "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
+  "us-room-1": 3, "us-room-3": 3,
 };
 
+function isRules2027Period(periodKey = currentPeriodKey) {
+  return String(periodKey || "").slice(0, 10) >= "2027-01-01";
+}
+
+// 版本内的停排时段（如春节）：日期保留，但不排班、不标注、不计配额。
+function closureLabel(dateKey) {
+  const closures = currentVersion?.payload?.closures;
+  if (!Array.isArray(closures)) return "";
+  return closures.find(({ start, end }) => dateKey >= start && dateKey <= end)?.label || "";
+}
+
+function versionRequest(person, dateKey) {
+  if (closureLabel(dateKey)) return "";
+  return currentVersion?.payload?.requests?.[`${person}::${dateKey}`] || "";
+}
+
 function coordinationCapacity(dateKey) {
+  if (isRules2027Period()) return 6;
   const weekday = new Date(`${dateKey}T00:00:00`).getDay();
   return weekday === 0 || weekday === 6 ? 6 : 5;
 }
 
+function xrayReportConflictColumns(dateKey) {
+  if (!isRules2027Period()) return [];
+  const day = schedule[dateKey] || {};
+  const ids = ["xray-report", "xray-report-east"];
+  const count = ids.reduce((total, id) => total + (day[id]?.length || 0), 0);
+  return count > 1 ? ids.filter(id => day[id]?.length) : [];
+}
+
 function overCapacityColumns(dateKey) {
   const day = schedule[dateKey] || {};
-  const columns = Object.entries(assistantDailyCaps)
+  const columns = Object.entries(isRules2027Period() ? dailyCaps2027 : assistantDailyCaps)
     .filter(([columnId, cap]) => (day[columnId] || []).length > cap)
     .map(([columnId]) => columnId);
   const coordinationCount = new Set([...(day['us-coordination-teaching'] || []), ...(day['us-new-coordination'] || [])]).size;
@@ -148,11 +234,13 @@ function sortNightRoster(names) {
 function normalizeNightRosters(scheduleData = schedule) {
   let changed = false;
   for (const day of Object.values(scheduleData || {})) {
-    if (!Array.isArray(day?.night) || !day.night.length) continue;
-    const sorted = sortNightRoster(day.night);
-    if (sorted.join("\0") !== day.night.join("\0")) {
-      day.night = sorted;
-      changed = true;
+    for (const id of ["night", "night-east"]) {
+      if (!Array.isArray(day?.[id]) || !day[id].length) continue;
+      const sorted = sortNightRoster(day[id]);
+      if (sorted.join("\0") !== day[id].join("\0")) {
+        day[id] = sorted;
+        changed = true;
+      }
     }
   }
   return changed;
@@ -161,12 +249,36 @@ const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
 const workloadChartSeries = [
   ["xray", "X线", "rgba(242, 194, 0, 0.92)", (columnId) => columnId.startsWith("xray-")],
   ["ct", "CT/MRI", "rgba(15, 66, 148, 0.82)", (columnId) => columnId.startsWith("ct-")],
-  ["us-room-1", "超声一号屋", "rgba(34, 160, 120, 0.75)", (columnId) => columnId === "us-room-1"],
-  ["us-room-2", "超声二号屋", "rgba(215, 175, 0, 0.78)", (columnId) => columnId === "us-room-2"],
-  ["us-room-3", "超声三号屋", "rgba(0, 144, 242, 0.78)", (columnId) => columnId === "us-room-3"],
-  ["us-room-4", "超声四号屋", "rgba(221, 40, 122, 0.7)", (columnId) => columnId === "us-room-4"],
-  ["us-coordination", "超声统筹", "rgba(124, 92, 191, 0.82)", (columnId) => columnId === "us-coordination-teaching" || columnId === "us-new-coordination"],
+  ["us-abdomen", "腹超", "rgba(34, 160, 120, 0.80)", (columnId) => ["us-room-1", "us-room-2", "us-room-3", "us-room-1-east", "us-room-2-east"].includes(columnId)],
+  ["us-echo", "心超", "rgba(221, 40, 122, 0.78)", (columnId) => columnId === "us-room-4" || columnId === "us-echo-east"],
+  ["us-coordination", "超声统筹", "rgba(124, 92, 191, 0.82)", (columnId) => columnId === "us-coordination-teaching" || columnId === "us-new-coordination" || columnId === "us-coordination-east"],
 ];
+const campusChartSeries = [
+  ["west", "西区", "rgba(0, 144, 242, 0.78)"],
+  ["east", "东区", "rgba(34, 160, 120, 0.82)"],
+];
+function migrateEastColumns(scheduleData, campuses) {
+  if (!campuses || !Object.keys(campuses).length) return scheduleData;
+  Object.keys(scheduleData).forEach((dateKey) => {
+    const day = scheduleData[dateKey];
+    if (!day) return;
+    Object.entries(legacyEastColumnMap).forEach(([westId, eastId]) => {
+      const westNames = day[westId] || [];
+      if (!westNames.length) return;
+      const stay = [];
+      const move = [];
+      westNames.forEach((name) => {
+        if (campuses[`${dateKey}::${name}`] === "east") move.push(name);
+        else stay.push(name);
+      });
+      if (!move.length) return;
+      day[westId] = stay;
+      day[eastId] = [...new Set([...(day[eastId] || []), ...move])];
+    });
+  });
+  return scheduleData;
+}
+
 const LEGACY_LOCAL_DATA_KEYS = [
   "department-schedule.local-versions.v1",
   "department-schedule.local-draft.v1",
@@ -179,11 +291,16 @@ let currentVersion = null;
 let currentPeriodKey = "";
 let query = "";
 let personSearchIndex = new Map();
-const PERSON_PINYIN = {"丛":"cong","于":"yu","亦":"yi","付":"fu","伊":"yi","俊":"jun","兆":"zhao","全":"quan","军":"jun","冯":"feng","刘":"liu","利":"li","博":"bo","可":"ke","吴":"wu","姝":"shu","娜":"na","婕":"jie","婷":"ting","嫣":"yan","安":"an","家":"jia","川":"chuan","张":"zhang","彭":"peng","徐":"xu","志":"zhi","思":"si","怡":"yi","慜":"min","慧":"hui","懿":"yi","成":"cheng","戴":"dai","扬":"yang","明":"ming","晓":"xiao","曲":"qu","李":"li","杨":"yang","杰":"jie","析":"xi","林":"lin","梁":"liang","梅":"mei","榕":"rong","欣":"xin","段":"duan","江":"jiang","沈":"shen","涵":"han","淳":"chun","烨":"ye","爽":"shuang","王":"wang","珊":"shan","琪":"qi","琳":"lin","瑞":"rui","璇":"xuan","璐":"lu","白":"bai","睿":"rui","祥":"xiang","秋":"qiu","竻":"le","艺":"yi","芳":"fang","芷":"zhi","苏":"su","若":"ruo","莹":"ying","萌":"meng","蓝":"lan","蕾":"lei","袁":"yuan","诗":"shi","赵":"zhao","越":"yue","路":"lu","轩":"xuan","邈":"miao","邝":"kuang","铭":"ming","镜":"jing","闫":"yan","闻":"wen","阳":"yang","陈":"chen","雨":"yu","雪":"xue","雯":"wen","马":"ma","龙":"long"};
+const PERSON_PINYIN = {"一":"yi","丛":"cong","凡":"fan","于":"yu","亦":"yi","付":"fu","伊":"yi","俊":"jun","兆":"zhao","全":"quan","军":"jun","冯":"feng","刘":"liu","利":"li","博":"bo","可":"ke","吴":"wu","姝":"shu","娜":"na","婕":"jie","婷":"ting","嫣":"yan","安":"an","家":"jia","川":"chuan","张":"zhang","彭":"peng","徐":"xu","志":"zhi","思":"si","怡":"yi","慜":"min","慧":"hui","懿":"yi","成":"cheng","戴":"dai","扬":"yang","明":"ming","晓":"xiao","曲":"qu","李":"li","杨":"yang","杰":"jie","析":"xi","林":"lin","梁":"liang","梅":"mei","榕":"rong","欣":"xin","段":"duan","江":"jiang","沈":"shen","涵":"han","淳":"chun","烨":"ye","爽":"shuang","王":"wang","珊":"shan","琪":"qi","琳":"lin","瑞":"rui","璇":"xuan","璐":"lu","白":"bai","睿":"rui","祥":"xiang","秋":"qiu","竻":"le","艺":"yi","芳":"fang","芷":"zhi","苏":"su","若":"ruo","莹":"ying","萌":"meng","蓝":"lan","蕾":"lei","袁":"yuan","诗":"shi","赵":"zhao","越":"yue","路":"lu","轩":"xuan","邈":"miao","邝":"kuang","铭":"ming","镜":"jing","闫":"yan","闻":"wen","阳":"yang","陈":"chen","雨":"yu","雪":"xue","雯":"wen","马":"ma","龙":"long"};
 let heatmapChart = null;
 let roomChart = null;
 let weekendStatsChart = null;
-let showShiftLabels = false;
+let campusStatsChart = null;
+let extraTableColumnsExpanded = false;
+let tableCampus = "all";
+const collapsibleTableColumns = new Set(["outpatient", "management", "annual-leave", "expansion"]);
+const extraColumnsToggleId = "__extra-toggle__";
+let heatmapCampus = "all";
 let tableMoveSource = null;
 let tableDragActive = false;
 let dropHighlightSource = null;
@@ -191,10 +308,11 @@ let dropHighlightCells = [];
 let activeDropCell = null;
 let reorderHighlightChip = null;
 let tableChartRefreshPending = false;
-let tableStatus = "拖动姓名换班";
+let tableStatus = "";
 let heatmapSwapSource = null;
 let heatmapSwapMode = "white";
-let heatmapSwapStatus = "点格换班";
+let heatmapSwapStatus = "";
+let lastHeatmapPointClickAt = 0;
 let annotationMode = "";
 let annotationStatus = "";
 let annotationSaveQueue = Promise.resolve();
@@ -208,6 +326,8 @@ let supervisionWarnings = [];
 const annotationsByPeriod = new Map();
 const manualAnnotationsByPeriod = new Map();
 const manualAnnotationSourceErrors = new Set();
+const boundaryByPeriod = new Map();
+const inFlightVersionFetches = new Map();
 
 const dateLabel = (dateKey) => {
   const date = new Date(`${dateKey}T00:00:00`);
@@ -244,14 +364,14 @@ function updateAccessModeUI() {
     button.disabled = !canEdit;
   });
   const isAdmin = canEdit && account === "admin";
+  document.querySelector("#rename-version-button").hidden = !isAdmin;
   document.querySelector("#delete-version-button").hidden = !isAdmin;
   document.querySelector("#recycle-bin-button").hidden = !isAdmin;
-  if (isAdmin) prefetchTrashedVersions();
   updateUndoButtons();
   tableMoveSource = null;
   heatmapSwapSource = null;
-  tableStatus = canEdit ? "拖动姓名换班" : "游客账号 · 只读查看";
-  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
+  tableStatus = "";
+  heatmapSwapStatus = "";
   if (Object.keys(schedule).length) {
     renderTable();
     renderHeatmap();
@@ -288,6 +408,7 @@ async function toggleAccessMode() {
   try {
     button.disabled = true;
     if (isAuthenticated) {
+      try { sessionStorage.removeItem(lastScheduleViewKey); } catch { /* 浏览器可能禁用了会话存储 */ }
       globalThis.ScheduleApi?.clearAccess();
       window.location.reload();
       return;
@@ -316,8 +437,21 @@ const storedColumnId = (columnId, person) => columnId === coordinationColumnId ?
 // 总表与导出不单列超声报告。超声统筹带教与新人统筹合并显示。
 function scheduleTableColumns() {
   return columns
-    .filter(([id]) => id !== "rest" && id !== "no-night" && id !== "us-new-coordination" && id !== "us-report")
-    .map(([id, label]) => id === "us-coordination-teaching" ? [coordinationColumnId, "超声统筹"] : [id, label]);
+    .filter(([id]) => id !== "rest" && id !== "no-night" && id !== "us-new-coordination" && id !== "us-report"
+      && (!isRules2027Period() || (id !== "xray-teaching" && id !== "ct-scan-teaching"))
+      && (!rules2027OnlyColumns.has(id) || isRules2027Period()))
+    .map(([id, label]) => {
+      if (id === "us-coordination-teaching") return [coordinationColumnId, tableColumnLabel(coordinationColumnId, "超声统筹")];
+      return [id, tableColumnLabel(id, label)];
+    })
+    .sort(([left], [right]) => ({ west: 0, east: 2 }[campusOfColumn(left)] ?? 1)
+      - ({ west: 0, east: 2 }[campusOfColumn(right)] ?? 1));
+}
+
+function columnIdFromTableLabel(label) {
+  const text = String(label || "").trim().replace(/超声([一二三四])号屋/, (_, n) => `超声${"一二三四".indexOf(n) + 1}号屋`);
+  return scheduleTableColumns().find(([, title]) => title === text)?.[0]
+    || (text === "超声统筹" ? coordinationColumnId : columns.find(([, title]) => title === text)?.[0]);
 }
 
 function applyUltrasoundAllocation() {
@@ -330,61 +464,115 @@ function applyUltrasoundAllocation() {
   return result.moves.length;
 }
 
+function extraTableColumnsVisible() {
+  if (tableCampus === "west") return true;
+  if (tableCampus !== "all") return false;
+  if (extraTableColumnsExpanded) return true;
+  if (!query) return false;
+  return Object.values(schedule).some((day) => [...collapsibleTableColumns].some((columnId) => (
+    (day?.[columnId] || []).some((name) => personMatchesQuery(name))
+  )));
+}
+
 function renderTable(dateKeys = null) {
   dropHighlightSource = null;
   dropHighlightCells = [];
   activeDropCell = null;
   reorderHighlightChip = null;
   const table = document.querySelector("#schedule-table");
-  const body = table.querySelector("tbody");
   const dates = Object.keys(schedule).sort();
-  const existingRows = dateKeys ? new Map([...body.querySelectorAll('tr[data-date]')].map(row => [row.dataset.date, row])) : null;
-  const partial = existingRows?.size === dates.length && dates.every(dateKey => existingRows.has(dateKey));
+  const panes = [...table.querySelectorAll("[data-schedule-pane]")].map((pane) => {
+    const body = pane.querySelector("tbody");
+    const rows = dateKeys ? new Map([...body.querySelectorAll("tr[data-date]")].map(row => [row.dataset.date, row])) : null;
+    return { pane, body, rows };
+  });
+  const partial = Boolean(dateKeys) && panes.every(({ rows }) =>
+    rows.size === dates.length && dates.every(dateKey => rows.has(dateKey)));
   const changedDates = new Set(dateKeys || []);
   if (partial) {
-    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drag-source, .is-reorder-before, .is-reorder-after').forEach(node => {
-      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drag-source', 'is-reorder-before', 'is-reorder-after');
+    table.classList.toggle("is-move-active", Boolean(tableMoveSource));
+    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-reorder-before, .is-reorder-after, .is-row-unmovable').forEach(node => {
+      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-reorder-before', 'is-reorder-after', 'is-row-unmovable');
     });
+  } else {
+    table.classList?.toggle("is-move-active", Boolean(tableMoveSource));
   }
   const conflictKeys = getWhiteShiftConflictKeys();
-  const tableColumns = scheduleTableColumns();
+  const showExtraColumns = extraTableColumnsVisible();
+  const tableColumns = scheduleTableColumns().filter(([id]) => showExtraColumns || !collapsibleTableColumns.has(id));
   const dropWarningDates = occupiedDropDates(tableMoveSource);
-  if (!partial) table.querySelector("thead").innerHTML = `<tr><th class="date-head">日期</th>${tableColumns.map(([id, label]) => `<th class="${id === "night" || id === "outpatient-night" ? "night-head" : ""}">${label}</th>`).join("")}</tr>`;
-  const rowsHTML = dates.map((dateKey, index) => {
-    if (partial && !changedDates.has(dateKey)) return '';
-    const { date, day, weekday } = dateLabel(dateKey);
-    const weekend = date.getDay() === 0 || date.getDay() === 6;
-    const weekEnd = date.getDay() === 0 && index < dates.length - 1;
-    const dayPairs = ultrasoundSupervisionEnabled ? supervisionPairs(schedule[dateKey]) : [];
-    const cells = tableColumns.map(([id]) => {
-      const isCoordination = id === coordinationColumnId;
-      const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
-      const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
-      const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
-      const pairs = dayPairs.filter((pair) => pair.room === id);
-      const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
-      const names = id === "night" ? sortNightRoster(rawNames) : rawNames;
-      const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
-      const nightLike = id === "night" || id === "outpatient-night";
-      const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
-      const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${personMatchesQuery(name) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
-      const entries = ultrasoundSupervisionEnabled && id.startsWith("us-room-") ? roomRosterEntries(schedule[dateKey], id, names) : names.map((name) => [name]);
-      const content = entries.map((entry) => entry.length > 1
-        ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
-        : chip(entry[0])).join("");
-      return `<td data-date="${dateKey}" data-column="${id}" ${isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"` : ''} class="${nightLike ? "night-cell" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
-    }).join("");
-    const rowContent = `<th><strong>${day}</strong><span>${weekday}</span></th>${cells}`;
-    if (partial) {
-      existingRows.get(dateKey).innerHTML = rowContent;
-      return '';
+  const unmovableDates = tableMoveSource ? unmovableDropDates(tableMoveSource, tableColumns) : new Set();
+  if (!partial) {
+    const weekGaps = dates.slice(0, -1).filter(dateKey => dateLabel(dateKey).date.getDay() === 0).length;
+    table.style.setProperty("--schedule-rows", dates.length + weekGaps + 2);
+  }
+  for (const { pane, body, rows } of panes) {
+    const campus = pane.dataset.schedulePane;
+    const isDates = campus === "dates";
+    const isEast = campus === "east";
+    pane.hidden = !isDates && tableCampus !== "all" && tableCampus !== campus;
+    let paneColumns = isDates ? [] : tableColumns.filter(([id]) => eastColumnIds.has(id) === isEast);
+    if (!isDates && !isEast && tableCampus === "all") paneColumns = [...paneColumns, [extraColumnsToggleId, ""]];
+    if (!partial) {
+      pane.style.setProperty("--schedule-columns", paneColumns.length || 1);
+      if (!isDates) {
+        pane.style.gridTemplateColumns = paneColumns.map(([id]) => (
+          id === extraColumnsToggleId ? "18px" : "minmax(70px, max-content)"
+        )).join(" ") || "minmax(70px, max-content)";
+      }
+      const header = isDates ? '<th class="date-head" scope="col">日期</th>' : paneColumns.map(([id, label]) => {
+        if (id === extraColumnsToggleId) {
+          return `<th scope="col" class="extra-toggle-head"><button type="button" class="extra-columns-toggle" aria-expanded="${showExtraColumns}" aria-label="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}">${showExtraColumns ? "‹" : "›"}</button></th>`;
+        }
+        return `<th scope="col" class="${isEast ? "east-head" : "west-head"}">${label.replace(/（[东西]区）$/, "")}</th>`;
+      }).join("");
+      const campusTitle = isDates
+        ? '<th class="date-head campus-title" scope="col"></th>'
+        : `<th class="campus-title ${isEast ? "east-title" : "west-title"}" scope="colgroup"><span>${isEast ? "东区" : "西区"}</span></th>`;
+      pane.querySelector("thead").innerHTML = `<tr class="campus-title-row">${campusTitle}</tr><tr>${header}</tr>`;
     }
-    const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""}">${rowContent}</tr>`;
-    return weekEnd
-      ? `${row}<tr class="week-gap"><td colspan="${tableColumns.length + 1}"></td></tr>`
-      : row;
-  }).join("");
-  if (!partial) body.innerHTML = rowsHTML;
+    const renderedRows = [];
+    for (const [index, dateKey] of dates.entries()) {
+      if (partial && !changedDates.has(dateKey)) continue;
+      const { date, day, weekday } = dateLabel(dateKey);
+      const weekend = date.getDay() === 0 || date.getDay() === 6;
+      const weekEnd = date.getDay() === 0 && index < dates.length - 1;
+      const reportConflicts = xrayReportConflictColumns(dateKey);
+      const cells = paneColumns.map(([id], columnIndex) => {
+        if (id === extraColumnsToggleId) {
+          return `<td class="extra-toggle-cell" title="${showExtraColumns ? "收起门诊、管理、年假、拓展" : "展开门诊、管理、年假、拓展"}"></td>`;
+        }
+        const isCoordination = id === coordinationColumnId;
+        const coordinationCount = isCoordination ? new Set(coordinationEntries(schedule[dateKey]).map(item => item.name)).size : 0;
+        const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
+        const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
+        const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
+        const names = hasDepartmentNight([id]) ? sortNightRoster(rawNames) : rawNames;
+        const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
+        const nightLike = isNightColumn(id);
+        const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
+        const chip = (name) => `<span draggable="${canEdit ? "true" : "false"}" data-person="${name}" data-date="${dateKey}" data-column="${columnOf(name)}" class="person-chip ${personClass(name)} ${personMatchesQuery(name) ? "match" : ""} ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? "is-conflict" : ""} ${tableMoveSource?.person === name && tableMoveSource?.dateKey === dateKey && tableMoveSource?.columnId === columnOf(name) ? "is-drag-source" : ""}" ${!nightLike && conflictKeys.has(`${dateKey}::${name}`) ? `title="${name}当日存在多个白班"` : ""}>${displayReportName(name, columnOf(name))}</span>`;
+        const entries = ultrasoundSupervisionEnabled && id.startsWith("us-room-") ? roomRosterEntries(schedule[dateKey], id, names) : names.map((name) => [name]);
+        const content = entries.map((entry) => entry.length > 1
+          ? `<span class="supervision-pair">${entry.map(chip).join("")}</span>`
+          : chip(entry[0])).join("");
+        const reportConflict = reportConflicts.includes(id);
+        const cellTitle = isCoordination ? `title="统筹${coordinationCount}人，上限${coordinationCapacity(dateKey)}人"`
+          : reportConflict ? 'title="东、西区X线报告合计每天最多1人"' : "";
+        return `<td data-date="${dateKey}" data-column="${id}" ${cellTitle} class="${nightLike ? "night-cell" : ""} ${eastColumnIds.has(id) ? "east-cell" : ""} ${!campusOfColumn(id) ? "shared-cell" : ""} ${isEast && columnIndex === 0 ? "east-start" : ""} ${query && names.some((name) => personMatchesQuery(name)) ? "has-search-match" : ""} ${eligible ? "is-drop-eligible" : ""} ${eligible && dropWarningDates.has(dateKey) ? 'is-drop-occupied' : ''} ${coordinationOver ? 'coordination-capacity-conflict' : ''} ${reportConflict ? 'xray-report-conflict' : ''}">${names.length ? content : `<span class="empty-cell">—</span>`}</td>`;
+      }).join("");
+      const subtitle = closureLabel(dateKey) || weekday;
+      const rowContent = isDates ? `<th scope="row"><strong>${day}</strong><span>${subtitle}</span></th>` : cells;
+      if (partial) {
+        rows.get(dateKey).innerHTML = rowContent;
+        continue;
+      }
+      const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""} ${unmovableDates.has(dateKey) ? "is-row-unmovable" : ""}">${rowContent}</tr>`;
+      renderedRows.push(row);
+      if (weekEnd) renderedRows.push(`<tr class="week-gap" aria-hidden="true"><td colspan="${paneColumns.length || 1}"></td></tr>`);
+    }
+    if (!partial) body.innerHTML = renderedRows.join("");
+  }
   updateTableStatus(conflictKeys);
 }
 
@@ -405,12 +593,9 @@ function queueTableChartRefresh() {
   if (tableChartRefreshPending) return;
   tableChartRefreshPending = true;
   window.requestAnimationFrame(() => {
-    window.setTimeout(() => {
-      tableChartRefreshPending = false;
-      renderHeatmap();
-      renderRoomChart();
-      renderWeekendStatsChart();
-    }, 0);
+    tableChartRefreshPending = false;
+    renderHeatmap();
+    queueLiveChartsRefresh();
   });
 }
 
@@ -421,18 +606,21 @@ function weekNumber(dateKey) {
 }
 
 function isNightColumn(columnId) {
-  return columnId === "night" || columnId === "outpatient-night";
+  return columnId === "night" || columnId === "night-east" || columnId === "outpatient-night";
+}
+
+function hasDepartmentNight(shifts) {
+  return shifts.includes("night") || shifts.includes("night-east");
 }
 
 function nightShiftIdsFor(person, dateKey) {
-  return ["night", "outpatient-night"].filter((columnId) => schedule[dateKey]?.[columnId]?.includes(person));
+  return ["night", "night-east", "outpatient-night"].filter((columnId) => schedule[dateKey]?.[columnId]?.includes(person));
 }
 
 function whiteShiftIdsFor(person, dateKey) {
   return Object.entries(schedule[dateKey] || {})
     .filter(([shiftId, names]) => (
-      shiftId !== "night"
-      && shiftId !== "outpatient-night"
+      !isNightColumn(shiftId)
       && !["rest", "no-night"].includes(shiftId)
       && names.includes(person)
     ))
@@ -450,6 +638,7 @@ function getWhiteShiftConflictKeys() {
 }
 
 function canMoveAssignment(source, targetDateKey, targetColumnId) {
+  if (closureLabel(targetDateKey)) return false;
   const storedTarget = storedColumnId(targetColumnId, source?.person);
   if (!canEdit || !source || !schedule[targetDateKey] || !schedule[source.dateKey]?.[source.columnId]?.includes(source.person)) return false;
   if ((schedule[targetDateKey][storedTarget] || []).includes(source.person)) return false;
@@ -497,7 +686,7 @@ function moveAssignment(source, targetDateKey, targetColumnId) {
 function canReorderWithinCell(source, chip) {
   // 夜班顺序固定按年级层级，不允许同格内自由拖拽改序
   return Boolean(source
-    && source.columnId !== "night"
+    && !hasDepartmentNight([source.columnId])
     && chip
     && chip.dataset.date === source.dateKey
     && chip.dataset.column === source.columnId
@@ -547,23 +736,50 @@ function reorderAssignment(source, targetPerson, placeAfter) {
 
 function occupiedDropDates(source) {
   if (!source) return new Set();
+  const nightMove = isNightColumn(source.columnId);
   return new Set(Object.entries(schedule).filter(([dateKey, day]) => dateKey !== source.dateKey && Object.entries(day).some(([columnId, names]) => (
     columnId !== 'rest' && columnId !== 'no-night'
+    && (!nightMove || isNightColumn(columnId))
     && names.includes(source.person)
   ))).map(([dateKey]) => dateKey));
 }
 
+function unmovableDropDates(source, visibleColumns = null) {
+  if (!source) return new Set();
+  const occupied = occupiedDropDates(source);
+  const cols = visibleColumns || scheduleTableColumns().filter(([id]) => extraTableColumnsVisible() || !collapsibleTableColumns.has(id));
+  const blocked = new Set(occupied);
+  Object.keys(schedule).forEach((dateKey) => {
+    if (dateKey === source.dateKey) return;
+    const mark = parsePreference(preferences[`${source.person}::${dateKey}`]).content;
+    if (["rest", "annual-leave", "expansion"].includes(mark)) {
+      blocked.add(dateKey);
+      return;
+    }
+    const anyEligible = cols.some(([id]) => id !== extraColumnsToggleId && canMoveAssignment(source, dateKey, id));
+    if (!anyEligible) blocked.add(dateKey);
+  });
+  return blocked;
+}
+
 function updateDropHighlights(activeCell = null) {
+  const tableEl = document.querySelector("#schedule-table");
   if (dropHighlightSource !== tableMoveSource) {
     dropHighlightSource = tableMoveSource;
     dropHighlightCells = [];
+    tableEl?.classList.toggle("is-move-active", Boolean(tableMoveSource));
     const dropWarningDates = occupiedDropDates(tableMoveSource);
+    const unmovableDates = unmovableDropDates(tableMoveSource);
+    document.querySelectorAll("#schedule-table tbody tr[data-date]").forEach((row) => {
+      row.classList.toggle("is-row-unmovable", unmovableDates.has(row.dataset.date));
+    });
     document.querySelectorAll("#schedule-table tbody td").forEach((cell) => {
       const eligible = Boolean(tableMoveSource && canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column));
+      const valid = eligible && !unmovableDates.has(cell.dataset.date);
       cell.classList.toggle("is-drop-eligible", eligible);
       cell.classList.toggle("is-drop-occupied", eligible && dropWarningDates.has(cell.dataset.date));
-      cell.classList.remove("is-drop-active");
-      if (eligible) dropHighlightCells.push(cell);
+      cell.classList.remove("is-drop-active", "is-drop-valid", "is-drop-invalid");
+      if (valid) dropHighlightCells.push(cell);
     });
     document.querySelectorAll("#schedule-table .person-chip").forEach((chip) => {
       chip.classList.toggle("is-drag-source", Boolean(
@@ -575,10 +791,13 @@ function updateDropHighlights(activeCell = null) {
     });
     activeDropCell = null;
   }
-  const next = dropHighlightCells.includes(activeCell) ? activeCell : null;
+  const next = tableMoveSource && activeCell?.dataset?.date ? activeCell : null;
   if (activeDropCell === next) return;
-  activeDropCell?.classList.remove("is-drop-active");
-  next?.classList.add("is-drop-active");
+  activeDropCell?.classList.remove("is-drop-active", "is-drop-valid", "is-drop-invalid");
+  if (next) {
+    const valid = dropHighlightCells.includes(next);
+    next.classList.add("is-drop-active", valid ? "is-drop-valid" : "is-drop-invalid");
+  }
   activeDropCell = next;
 }
 
@@ -598,7 +817,7 @@ function effectivePreference(raw, shifts) {
     || shifts.some((shift) => modalityOfColumn(shift) === content);
   return serializePreference({
     content: supported ? content : undefined,
-    tone: shifts.includes("night") ? "night" : undefined,
+    tone: hasDepartmentNight(shifts) ? "night" : undefined,
   });
 }
 
@@ -621,7 +840,7 @@ function syncHeatmapPreference(person, dateKey) {
     else if (shifts.some((shift) => shift.startsWith("xray-"))) content = "xray";
     else if (shifts.some((shift) => shift.startsWith("ct-"))) content = "ct";
     else if (shifts.some((shift) => shift.startsWith("us-"))) content = "us";
-    tone = shifts.includes("night") ? "night" : undefined;
+    tone = hasDepartmentNight(shifts) ? "night" : undefined;
   }
   const next = serializePreference({ content, tone });
   if (next) preferences[key] = next;
@@ -642,8 +861,8 @@ function keepHeatmapMarksAfterImport(previousPreferences, dateKeys = Object.keys
 }
 
 function cellStyle(shifts) {
-  const operational = shifts.filter((shift) => !["night", "annual-leave", "expansion", "management"].includes(shift));
-  const hasNight = shifts.includes("night");
+  const operational = shifts.filter((shift) => !["night", "night-east", "annual-leave", "expansion", "management"].includes(shift));
+  const hasNight = hasDepartmentNight(shifts);
   if (!shifts.length) return { category: "none", marker: "", hasNight, label: "无排班" };
   if (shifts.includes("annual-leave")) return { category: "other", marker: "年", hasNight, label: "年假" };
   if (shifts.includes("expansion")) return { category: "other", marker: "拓", hasNight, label: "拓展" };
@@ -673,8 +892,8 @@ function parsePreference(raw) {
 
 const annotationLabels = {
   day: "白班", night: "夜班", xray: "X线", ct: "CT/MRI", us: "超声",
-  outpatient: "门诊白班", "outpatient-night": "门诊夜班", "outpatient-follow": "跟诊", "annual-leave": "年假", rest: "普休",
-  expansion: "拓展", "no-night": "不夜", management: "管理", blank: "空白", cancel: "取消指定",
+  outpatient: "门诊", "outpatient-night": "门诊夜班", "outpatient-follow": "跟诊", "annual-leave": "年假", rest: "普休",
+  expansion: "拓展", "no-night": "不夜", management: "管理", blank: "删除排班", cancel: "取消指定",
 };
 
 const manualAssignModes = new Set(["night", "xray", "ct", "us", "outpatient", "outpatient-night", "outpatient-follow", "annual-leave", "management", "expansion"]);
@@ -683,6 +902,7 @@ function assistantManualColumn(person, mode) {
 }
 
 function modalityOfColumn(columnId) {
+  if (columnId === "night-east") return "night";
   if (columnId.startsWith("xray-")) return "xray";
   if (columnId.startsWith("ct-")) return "ct";
   if (columnId.startsWith("us-")) return "us";
@@ -690,8 +910,23 @@ function modalityOfColumn(columnId) {
   return "";
 }
 
+function personWorksEast(person) {
+  if (heatmapCampus !== "all") return heatmapCampus === "east";
+  return Object.values(schedule).some(day => Object.entries(day).some(([id, names]) => eastColumnIds.has(id) && names.includes(person)));
+}
+
 function manualColumnFor(person, mode) {
-  if (mode === "night") return "night";
+  if (isRules2027Period() && ["xray", "ct", "us"].includes(mode)) {
+    const east = personWorksEast(person);
+    if (assistants.has(person)) {
+      if (mode === "us") return east ? "us-coordination-east" : coordinationColumnFor(person);
+      return (mode === "ct" ? "ct-scan" : "xray-shooting") + (east ? "-east" : "");
+    }
+    if (mode === "xray") return east ? "xray-report-east" : "xray-report";
+    if (mode === "ct") return east ? "ct-report-east" : groupByPerson.get(person) === "高级医师" ? "ct-review" : "ct-report";
+    return east ? "us-room-1-east" : "us-room-1";
+  }
+  if (mode === "night") return isRules2027Period() && personWorksEast(person) ? "night-east" : "night";
   if (mode === "outpatient" || mode === "outpatient-follow") return "outpatient";
   if (mode === "outpatient-night") return "outpatient-night";
   if (mode === "annual-leave") return "annual-leave";
@@ -721,8 +956,12 @@ function manualColumnFor(person, mode) {
 let scheduleSaveTimer = null;
 let scheduleSaveQueue = Promise.resolve();
 let scheduleSaveRevision = 0;
+let scheduleSaving = false;
+let annotationSaveTimer = 0;
 let annotationSyncing = false;
 let collabApplying = false;
+let collabInFlight = false;
+let liveChartsRefreshPending = false;
 let syncedRevision = 0;
 let syncedAnnotationAt = "";
 let collabBase = { schedule: {}, preferences: {}, manualPreferences: {} };
@@ -823,7 +1062,7 @@ function addPersonToColumn(dateKey, columnId, person) {
   ensureScheduleDay(dateKey);
   const list = schedule[dateKey][columnId] || (schedule[dateKey][columnId] = []);
   if (!list.includes(person)) list.push(person);
-  if (columnId === "night") schedule[dateKey].night = sortNightRoster(schedule[dateKey].night);
+  if (hasDepartmentNight([columnId])) schedule[dateKey][columnId] = sortNightRoster(list);
   return true;
 }
 
@@ -904,7 +1143,9 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
   scheduleSaveTimer = window.setTimeout(() => {
     scheduleSaveTimer = 0;
     scheduleSaveQueue = scheduleSaveQueue.catch(() => {}).then(async () => {
+      if (revision !== scheduleSaveRevision) return;
       if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+      scheduleSaving = true;
       await ScheduleApi.ensureAccess();
       const created = await publishLocalSchedule();
       if (created) {
@@ -935,9 +1176,10 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         } catch (error) {
           if (error.status !== 409 || !error.version?.payload || attempt === 2) throw error;
           syncedRevision = Number(error.version.revision || syncedRevision);
-          rebaseOntoRemote(error.version.payload.schedule, error.version.payload.preferences);
+          rebaseOntoRemote(migrateEastColumns(cloneData(error.version.payload.schedule), error.version.payload.campuses), error.version.payload.preferences);
           renderTable();
           renderHeatmap();
+          queueLiveChartsRefresh();
         }
       }
       const cloudPayload = cloudVersion.payload || currentPayload(versionNumber, label);
@@ -952,8 +1194,6 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         preferences: cloneData(cloudPayload.preferences || {}),
         manualPreferences: cloneData(manualPreferences),
       };
-      renderVersionOptions(meta.id);
-      updatePeriodDisplay(currentPeriodKey);
       if (revision === scheduleSaveRevision) {
         const done = `已更新${cloudVersion.label}`;
         annotationStatus = done;
@@ -971,8 +1211,10 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         updateAnnotationToolbar();
         updateTableStatus();
       }
+    }).finally(() => {
+      if (revision === scheduleSaveRevision) scheduleSaving = false;
     });
-  }, 500);
+  }, 300);
   return scheduleSaveQueue;
 }
 
@@ -1038,18 +1280,19 @@ function legacyManualPreferences(values, fixedMarks = {}) {
   }));
 }
 
-async function fetchManualPreferences(periodKey, legacy, refresh = false) {
+async function fetchManualPreferences(periodKey, legacy, refresh = false, primedResponse) {
   if (!refresh && !manualAnnotationSourceErrors.has(periodKey) && manualAnnotationsByPeriod.has(periodKey)) return cloneData(manualAnnotationsByPeriod.get(periodKey));
   try {
-    const result = await ScheduleApi.getAnnotations(manualAnnotationVersionKey(periodKey));
+    const result = await primedResponse || await ScheduleApi.getAnnotations(manualAnnotationVersionKey(periodKey));
     manualAnnotationSourceErrors.delete(periodKey);
     if (result.found) return cloneData(result.annotations?.preferences || {});
   } catch {
     manualAnnotationSourceErrors.add(periodKey);
     if (manualAnnotationsByPeriod.has(periodKey)) return cloneData(manualAnnotationsByPeriod.get(periodKey));
   }
-  const dates = new Set(Object.keys(legacy || {}).map(key => key.split("::")[1]).filter(Boolean));
-  return legacyManualPreferences(legacy, fixedAnnotationsForDates(dates));
+  const legacyValues = await legacy;
+  const dates = new Set(Object.keys(legacyValues || {}).map(key => key.split("::")[1]).filter(Boolean));
+  return legacyManualPreferences(legacyValues, fixedAnnotationsForDates(dates));
 }
 
 function setManualPreference(key, value) {
@@ -1110,33 +1353,53 @@ function queueAnnotationSave() {
   const revision = ++annotationSaveRevision;
   const versionKey = annotationVersionKey();
   const periodKey = currentPeriodKey;
-  const snapshot = cloneData(preferences);
-  const manualSnapshot = cloneData(manualPreferences);
-  annotationsByPeriod.set(periodKey, cloneData(snapshot));
-  manualAnnotationsByPeriod.set(periodKey, cloneData(manualSnapshot));
+  annotationsByPeriod.set(periodKey, cloneData(preferences));
+  manualAnnotationsByPeriod.set(periodKey, cloneData(manualPreferences));
   annotationSyncing = true;
   annotationStatus = "正在保存标注到云端…";
   updateAnnotationToolbar();
-  annotationSaveQueue = annotationSaveQueue.catch(() => {}).then(async () => {
-    if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-    if (!manualAnnotationSourceErrors.has(periodKey)) await ScheduleApi.saveAnnotations(manualAnnotationVersionKey(periodKey), periodKey, manualSnapshot);
-    await ScheduleApi.saveAnnotations(versionKey, periodKey, snapshot);
-    if (revision === annotationSaveRevision) {
-      annotationStatus = `云端已保存 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
-      updateAnnotationToolbar();
-    }
-  }).catch((error) => {
-    if (revision === annotationSaveRevision) {
-      annotationStatus = `云端保存失败：${error.message || "请稍后重试"}`;
-      updateAnnotationToolbar();
-    }
-  }).finally(() => {
-    if (revision === annotationSaveRevision) annotationSyncing = false;
-  });
+  window.clearTimeout(annotationSaveTimer);
+  annotationSaveTimer = window.setTimeout(() => {
+    annotationSaveTimer = 0;
+    annotationSaveQueue = annotationSaveQueue.catch(() => {}).then(async () => {
+      if (revision !== annotationSaveRevision) return;
+      if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+      const snapshot = cloneData(annotationsByPeriod.get(periodKey) || preferences);
+      const manualSnapshot = cloneData(manualAnnotationsByPeriod.get(periodKey) || manualPreferences);
+      const tasks = [ScheduleApi.saveAnnotations(versionKey, periodKey, snapshot)];
+      if (!manualAnnotationSourceErrors.has(periodKey)) {
+        tasks.push(ScheduleApi.saveAnnotations(manualAnnotationVersionKey(periodKey), periodKey, manualSnapshot));
+      }
+      const [marksResult] = await Promise.all(tasks);
+      if (marksResult?.annotations?.updatedAt && currentPeriodKey === periodKey) {
+        syncedAnnotationAt = marksResult.annotations.updatedAt;
+      }
+      if (collabBase && currentPeriodKey === periodKey) {
+        collabBase.preferences = cloneData(snapshot);
+        collabBase.manualPreferences = cloneData(manualSnapshot);
+      }
+      if (revision === annotationSaveRevision) {
+        annotationStatus = `云端已保存 · ${new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}`;
+        updateAnnotationToolbar();
+      }
+    }).catch((error) => {
+      if (revision === annotationSaveRevision) {
+        annotationStatus = `云端保存失败：${error.message || "请稍后重试"}`;
+        updateAnnotationToolbar();
+      }
+    }).finally(() => {
+      if (revision === annotationSaveRevision) annotationSyncing = false;
+    });
+  }, 220);
   return annotationSaveQueue;
 }
 
 function applyHeatmapAnnotation(person, dateKey) {
+  if (closureLabel(dateKey)) {
+    annotationStatus = `${closureLabel(dateKey)}，不能添加班次或标注`;
+    updateAnnotationToolbar();
+    return;
+  }
   const key = `${person}::${dateKey}`;
   const mode = annotationMode;
   const before = preferences[key] || "";
@@ -1153,10 +1416,9 @@ function applyHeatmapAnnotation(person, dateKey) {
     }
     heatmapSwapStatus = `${person} ${dateLabel(dateKey).day}已恢复空白`;
     annotationStatus = "正在自动同步…";
-    renderTable();
+    renderTable([dateKey]);
     renderHeatmap();
-    renderRoomChart();
-    renderWeekendStatsChart();
+    queueLiveChartsRefresh();
     commitUndo(undoSnapshot);
     queueAnnotationSave();
     if (changed) queueSilentScheduleSave();
@@ -1196,10 +1458,9 @@ function applyHeatmapAnnotation(person, dateKey) {
     const actionLabel = result.added ? "已排入" : "已撤销";
     heatmapSwapStatus = `${person} ${dateLabel(dateKey).day}${actionLabel}“${annotationLabels[mode]}”`;
     annotationStatus = `${heatmapSwapStatus}，正在自动同步…`;
-    renderTable();
+    renderTable([dateKey]);
     renderHeatmap();
-    renderRoomChart();
-    renderWeekendStatsChart();
+    queueLiveChartsRefresh();
     commitUndo(undoSnapshot);
     queueAnnotationSave();
     if (result.changed) queueSilentScheduleSave();
@@ -1218,10 +1479,9 @@ function applyHeatmapAnnotation(person, dateKey) {
     ? `${person} ${dateLabel(dateKey).day}已取消全部指定`
     : `${person} ${dateLabel(dateKey).day}${removed ? "已取消" : "已指定"}“${annotationLabels[mode]}”`;
   annotationStatus = heatmapSwapStatus;
-  renderTable();
+  renderTable([dateKey]);
   renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
+  queueLiveChartsRefresh();
   commitUndo(undoSnapshot);
   queueAnnotationSave();
   updateAnnotationToolbar();
@@ -1257,14 +1517,18 @@ function dominantModality(shifts) {
 }
 
 function hasNightShift(person, dateKey) {
-  return (schedule[dateKey]?.night || []).includes(person);
+  return hasDepartmentNight(shiftsFor(person, dateKey));
 }
 
 function swapCategoryFor(person, dateKey) {
-  if (heatmapSwapMode === "night") return nightShiftIdsFor(person, dateKey).length === 1 ? "night" : null;
+  if (heatmapSwapMode === "night") {
+    return nightShiftIdsFor(person, dateKey).length === 1 ? "night" : null;
+  }
   const shifts = whiteShiftIdsFor(person, dateKey);
-  if (shifts.length !== 1) return null;
-  return shifts[0] === "outpatient" ? "outpatient" : dominantModality(shifts);
+  if (shifts.length === 1) {
+    return shifts[0] === "outpatient" ? "outpatient" : dominantModality(shifts);
+  }
+  return null;
 }
 
 function shiftIdsForSwapCategory(person, dateKey, category) {
@@ -1277,6 +1541,7 @@ function isExclusiveRestPreference(content) {
 }
 
 function canReceiveSwapDay(person, dateKey, incomingWhite, outgoingWhite) {
+  if (closureLabel(dateKey)) return false;
   const { content } = parsePreference(preferences[`${person}::${dateKey}`]);
   const requiresOutpatient = content === "outpatient" && outgoingWhite !== "outpatient";
   return whiteShiftIdsFor(person, dateKey).every((shiftId) => shiftId === outgoingWhite)
@@ -1285,6 +1550,7 @@ function canReceiveSwapDay(person, dateKey, incomingWhite, outgoingWhite) {
 }
 
 function canReceiveNight(person, dateKey, incomingNight, outgoingNight) {
+  if (closureLabel(dateKey)) return false;
   const { content } = parsePreference(preferences[`${person}::${dateKey}`]);
   const hasMatchingWhite = whiteShiftIdsFor(person, dateKey).some((shiftId) => (
     incomingNight === "outpatient-night"
@@ -1371,13 +1637,19 @@ function setHeatmapSwapMode(mode) {
   if (mode !== "white" && mode !== "night") return;
   heatmapSwapMode = mode;
   heatmapSwapSource = null;
+  heatmapSwapStatus = "";
   annotationMode = "";
-  annotationStatus = "";
-  heatmapSwapStatus = mode === "night"
-    ? "换夜班：门诊与科室夜班可互换，接班日须有对应白班"
-    : "换白班：门诊与科室白班可互换，夜班保留原位置";
   updateAnnotationToolbar();
   renderHeatmap();
+}
+
+function clearHeatmapSwapSelection() {
+  if (!heatmapSwapSource && !heatmapSwapStatus) return;
+  const hadSource = Boolean(heatmapSwapSource);
+  heatmapSwapSource = null;
+  heatmapSwapStatus = "";
+  if (hadSource) renderHeatmap();
+  else updateHeatmapSwapStatus();
 }
 
 function swapHeatmapAssignments(target) {
@@ -1415,15 +1687,14 @@ function swapHeatmapAssignments(target) {
     : sourceShiftLabel === targetShiftLabel
       ? `${source.person}与${target.person}的同种${swapCategoryLabels[source.category]}已互换`
       : `${source.person}的${sourceShiftLabel}与${target.person}的${targetShiftLabel}已互换`;
-  const keptNightNote = source.category === "night" ? "" : "，夜班保留原位置；如需调整请单独换夜班";
+  const keptNightNote = source.category === "night" ? "" : "，夜班保留原位置";
   const restNote = sourceRestWasUnmet ? `，${source.person}的指定休息已满足` : "";
   heatmapSwapStatus = `${swapSummary}${keptNightNote}${restNote}；正在自动同步…`;
   tableStatus = heatmapSwapStatus;
   heatmapSwapSource = null;
-  renderTable();
+  renderTable([source.dateKey, target.dateKey]);
   renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
+  queueLiveChartsRefresh();
   commitUndo(undoSnapshot);
   queueSilentScheduleSave("换班已完成，正在自动同步…");
   queueAnnotationSave();
@@ -1432,11 +1703,7 @@ function swapHeatmapAssignments(target) {
 function handleHeatmapSwapClick(custom) {
   if (!isAuthenticated) return;
   if (!custom?.swappable) {
-    heatmapSwapSource = null;
-    heatmapSwapStatus = heatmapSwapMode === "night"
-      ? "请选择仅有一个门诊或科室夜班的单元格"
-      : "请选择仅有一个门诊或科室白班的单元格；夜班请用“换夜班”";
-    renderHeatmap();
+    clearHeatmapSwapSelection();
     return;
   }
   if (!heatmapSwapSource) {
@@ -1446,24 +1713,12 @@ function handleHeatmapSwapClick(custom) {
       category: custom.category,
       group: groupByPerson.get(custom.person),
     };
-    const isUnmetRest = parsePreference(preferences[`${custom.person}::${custom.dateKey}`]).content === "rest";
-    const crossSwapGroup = crossModalitySwapGroup(custom.person);
-    const groupNote = crossSwapGroup || "同等级";
-    const matchNote = crossSwapGroup
-      ? "门诊、X线、CT/MRI或超声白班"
-      : "同班种或可与门诊互换的白班";
-    heatmapSwapStatus = custom.category === "night"
-      ? `已选择${custom.person} ${custom.dateLabel} 夜班，蓝框为同等级且双方接班日均有对应白班的人员`
-      : isUnmetRest
-        ? `已选择${custom.person} ${custom.dateLabel}未满足的指定休息，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，夜班保留在原日期`
-        : `已选择${custom.person} ${custom.dateLabel} ${swapCategoryLabels[custom.category]}，蓝框为${groupNote}的${matchNote}且双方互换日期均可接班的人员，夜班保留在原日期`;
+    heatmapSwapStatus = "点击蓝框换班";
     renderHeatmap();
     return;
   }
   if (custom.person === heatmapSwapSource.person && custom.dateKey === heatmapSwapSource.dateKey) {
-    heatmapSwapSource = null;
-    heatmapSwapStatus = "已取消热力图换班选择";
-    renderHeatmap();
+    clearHeatmapSwapSelection();
     return;
   }
   if (isHeatmapSwapCandidate(custom.person, custom.dateKey, custom.category)) {
@@ -1474,12 +1729,7 @@ function handleHeatmapSwapClick(custom) {
     }
     return;
   }
-  const wasNightSelection = heatmapSwapSource?.category === "night";
-  heatmapSwapSource = null;
-  heatmapSwapStatus = wasNightSelection
-    ? "所选单元格不满足同等级、当日有夜班且双方均可接夜班的互换条件，已取消选择"
-    : "所选单元格不满足人员范围、班种、接班日期或带教条件，已取消选择";
-  renderHeatmap();
+  clearHeatmapSwapSelection();
 }
 
 const streakNeutralShifts = ["annual-leave", "expansion"];
@@ -1489,6 +1739,7 @@ let boundaryNightByDate = {};
 
 // 跨周期衔接取上一周期最新云端版本的最后7天。
 async function loadPeriodBoundary(periodKey) {
+  if (boundaryByPeriod.has(periodKey)) return boundaryByPeriod.get(periodKey);
   const start = String(periodKey || "").split("_")[0];
   const boundary = { staff: {}, neutral: {}, night: {} };
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start)) return boundary;
@@ -1499,22 +1750,24 @@ async function loadPeriodBoundary(periodKey) {
   if (previousMeta) {
     try {
       if (!previousMeta.payload && previousMeta.cloud && globalThis.ScheduleApi) {
-        const result = await ScheduleApi.getVersion(previousMeta.id);
-        previousMeta.payload = cloneData(result.version.payload);
+        await fetchVersionPayload(previousMeta);
       }
       for (let offset = 7; offset >= 1; offset -= 1) {
         const dateKey = dateKeyPlusDay(start, -offset);
         const day = previousMeta.payload?.schedule?.[dateKey];
         if (!day) continue;
-        boundary.night[dateKey] = [...(day.night || [])];
+        boundary.night[dateKey] = [...(day.night || []), ...(day["night-east"] || [])];
         boundary.staff[dateKey] = [...new Set(Object.entries(day)
           .filter(([shiftId]) => !["rest", "no-night", ...streakNeutralShifts].includes(shiftId))
           .flatMap(([, names]) => names || []))];
         boundary.neutral[dateKey] = [...new Set(streakNeutralShifts.flatMap((shiftId) => day[shiftId] || []))];
       }
+      boundaryByPeriod.set(periodKey, boundary);
     } catch {
       // 读取失败时只按当前周期计算连续上班。
     }
+  } else {
+    boundaryByPeriod.set(periodKey, boundary);
   }
   return boundary;
 }
@@ -1597,7 +1850,7 @@ function dateKeyPlusDay(dateKey, offsetDays) {
 
 function hasWeekendNightShift(person, dateKey) {
   const shifts = shiftsFor(person, dateKey);
-  return shifts.includes("night") || shifts.includes("outpatient-night");
+  return hasDepartmentNight(shifts) || shifts.includes("outpatient-night");
 }
 
 function getDoubleWeekendNightCells(currentDates) {
@@ -1622,7 +1875,7 @@ function mainHeatmapCategory(preference, shifts) {
   const parsed = parsePreference(effectivePreference(preference, shifts));
   const modality = dominantModality(shifts)
     || (["xray", "ct", "us"].includes(parsed.content) ? parsed.content : "");
-  const hasNight = shifts.includes("night")
+  const hasNight = hasDepartmentNight(shifts)
     || shifts.includes("outpatient-night")
     || parsed.content === "outpatient-night"
     || (parsed.content === "outpatient" && parsed.tone === "night")
@@ -1632,12 +1885,10 @@ function mainHeatmapCategory(preference, shifts) {
     || shifts.includes("outpatient") || parsed.content === "outpatient" || parsed.content === "outpatient-follow"
     || shifts.includes("outpatient-night") || parsed.content === "outpatient-night";
   if (shifts.includes("management") || parsed.content === "management") return "other";
-  if (showsYellow && !(modality && showShiftLabels)) return "other";
-  if (showShiftLabels && modality) return modality;
-  if (!showShiftLabels && hasNight) return "night";
-  if (parsed.content === "no-night") return shifts.length ? "day" : "none";
-  if (parsed.content === "rest") return shifts.length ? "day" : "rest";
-  if (parsed.tone === "day" || parsed.tone === "night" || shifts.length) return "day";
+  if (showsYellow && !modality) return "other";
+  if (modality) return modality;
+  if (hasNight) return "night";
+  if (parsed.content === "rest") return "rest";
   return "none";
 }
 
@@ -1647,18 +1898,15 @@ function heatmapLabelColor(category, hasWhiteConflict) {
 
 function mainHeatmapMarker(person, preference, shifts, restHonored, dateKey) {
   const parsed = parsePreference(effectivePreference(preference, shifts));
-  const manualNight = parsePreference(manualPreferences[`${person}::${dateKey}`] || '').tone === 'night' && shifts.includes('night');
+  const manualNight = parsePreference(manualPreferences[`${person}::${dateKey}`] || '').tone === 'night' && hasDepartmentNight(shifts);
   if (parsed.content === "annual-leave" || shifts.includes("annual-leave")) return "年";
-  if (shifts.includes("outpatient-night") || parsed.content === "outpatient-night" || (parsed.content === "outpatient" && parsed.tone === "night" && !shifts.includes("night"))) return "门夜";
+  if (shifts.includes("outpatient-night") || parsed.content === "outpatient-night" || (parsed.content === "outpatient" && parsed.tone === "night" && !hasDepartmentNight(shifts))) return "门夜";
   if (parsed.content === "outpatient-follow") return "跟";
   if (parsed.content === "expansion" || shifts.includes("expansion")) return "拓";
   if (parsed.content === "management" || shifts.includes("management")) return "管";
   if (parsed.content === "outpatient" || shifts.includes("outpatient")) return "门";
   if (parsed.content === "rest") return restHonored ? "休" : "待";
-  if (parsed.content === "no-night" && (!showShiftLabels || !shifts.length)) return "白";
-  if (!showShiftLabels) {
-    return manualNight ? "夜" : "";
-  }
+  if (parsed.content === "no-night" && !shifts.length) return "白";
   if (parsed.content === "xray" || dominantModality(shifts) === "xray") return "X";
   if (parsed.content === "ct" || dominantModality(shifts) === "ct") return "CT";
   if (parsed.content === "us" || dominantModality(shifts) === "us") return "US";
@@ -1683,35 +1931,76 @@ function alignHeatmapDateLabels(chart, axis) {
 // 白班不足但本周未标普休的日子都已上班时，视为标注造成的正常少排。
 function getQuotaWeekIssues(currentDates) {
   const issues = new Map();
+  const is2027 = isRules2027Period();
+  // 2027年起：高级医师每周4白，其余5白；名单中的表外白班（如住院部）不显示在总表，需扣除。
+  const hiddenWhite = latestRoster?.hiddenWeeklyWhite || {};
+  const quotas = is2027
+    ? Object.fromEntries(people.map(person => [person, {
+      white: (groupByPerson.get(person) === "高级医师" ? 4 : 5) - (Number(hiddenWhite[person]) || 0),
+      night: weeklyQuotas[person]?.night,
+    }]))
+    : weeklyQuotas;
   for (let start = 0; start < currentDates.length; start += 7) {
-    const weekDates = currentDates.slice(start, start + 7);
-    Object.entries(weeklyQuotas).forEach(([person, quota]) => {
-      if (!people.includes(person) || quotaExceptionKeys.has(`${person}::${weekDates[0]}`)) return;
-      let white = 0;
+    const weekDates = currentDates.slice(start, start + 7).filter((dateKey) => !closureLabel(dateKey));
+    if (!weekDates.length) continue;
+    Object.entries(quotas).forEach(([person, fullQuota]) => {
+      if (!people.includes(person) || (!is2027 && quotaExceptionKeys.has(`${person}::${weekDates[0]}`))) return;
+      const quota = { white: Math.min(fullQuota.white, Math.ceil(fullQuota.white * weekDates.length / 7)) };
+      const nightQuota = Number.isFinite(fullQuota.night) ? fullQuota.night : null;
       let night = 0;
-      let available = 0;
       const nightOnly = [];
+      // 年假按排班计入配额；仅因年假超出配额不算异常。
+      let white = 0;
+      let worked = 0;
+      let available = 0;
       weekDates.forEach((dateKey) => {
-        const hasWhite = whiteShiftIdsFor(person, dateKey).length > 0;
-        const hasNight = nightShiftIdsFor(person, dateKey).length > 0;
+        const shifts = whiteShiftIdsFor(person, dateKey);
+        if (nightShiftIdsFor(person, dateKey).length) {
+          night += 1;
+          if (!shifts.length) nightOnly.push(dateKey);
+        }
+        const hasWork = shifts.some((shift) => shift !== "annual-leave");
+        const onLeave = shifts.includes("annual-leave")
+          || parsePreference(preferences[`${person}::${dateKey}`]).content === "annual-leave"
+          || versionRequest(person, dateKey) === "annual-leave";
         const rested = parsePreference(preferences[`${person}::${dateKey}`]).content === "rest"
+          || versionRequest(person, dateKey) === "rest"
           || Boolean(schedule[dateKey]?.rest?.includes(person));
-        if (hasWhite) white += 1;
-        if (hasNight) night += 1;
-        if (hasNight && !hasWhite) nightOnly.push(dateKey);
-        if (!rested || hasWhite) available += 1;
+        if (hasWork) worked += 1;
+        if (hasWork || onLeave) white += 1;
+        if (!rested || hasWork || onLeave) available += 1;
       });
       const restLimited = white < quota.white && white >= available;
       const texts = [];
-      if (white > quota.white || (white < quota.white && !restLimited)
-        || (!restLimited && night !== quota.night) || (restLimited && night > quota.night)) {
-        texts.push(`本周${white}白${night}夜，配额${quota.white}白${quota.night}夜`);
+      const nightMismatch = nightQuota !== null && (restLimited ? night > nightQuota : night !== nightQuota);
+      if (worked > quota.white || (white < quota.white && !restLimited) || nightMismatch) {
+        texts.push(nightQuota === null ? `本周${white}白，配额${quota.white}白`
+          : `本周${white}白${night}夜，配额${quota.white}白${nightQuota}夜`);
       }
-      nightOnly.forEach((dateKey) => texts.push(`${dateLabel(dateKey).day}夜班当天无白班`));
+      nightOnly.forEach(dateKey => texts.push(`${dateLabel(dateKey).day}夜班当天无白班`));
       if (texts.length) weekDates.forEach((dateKey) => issues.set(`${person}::${dateKey}`, texts.join("；")));
     });
   }
   return issues;
+}
+
+function heatmapShiftsForCampus(shifts, campus = heatmapCampus) {
+  return campus === "all" ? shifts : shifts.filter((shift) => {
+    const shiftCampus = campusOfColumn(shift);
+    // 门诊、管理和休假没有科室院区归属，两种视图均保留。
+    return !shiftCampus || shiftCampus === campus;
+  });
+}
+
+function setHeatmapCampus(campus) {
+  if (!["all", "west", "east"].includes(campus) || campus === heatmapCampus) return;
+  heatmapCampus = campus;
+  heatmapSwapSource = null;
+  heatmapSwapStatus = "";
+  document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.heatmapCampus === campus));
+  });
+  renderHeatmap();
 }
 
 function renderHeatmap() {
@@ -1735,9 +2024,9 @@ function renderHeatmap() {
   const availableWidth = scroll?.clientWidth
     || document.querySelector("#heatmap-view").clientWidth
     || document.querySelector(".app-shell").clientWidth;
-  const chartHorizontalMargins = 86 + 16;
-  const fittedCellSize = Math.floor((availableWidth - chartHorizontalMargins - 12) / Math.max(axisCategories.length, 1));
-  const heatmapCellSize = Math.max(16, fittedCellSize);
+  const chartHorizontalMargins = 70 + 13;
+  const fittedCellSize = Math.floor((availableWidth - chartHorizontalMargins - 10) / Math.max(axisCategories.length, 1));
+  const heatmapCellSize = Math.max(14, fittedCellSize);
   const groupGap = 0.45;
   const visibleBoundaries = groups.slice(0, -1).reduce((acc, [, names]) => {
     acc.push((acc.length ? acc[acc.length - 1] : 0) + names.length);
@@ -1748,55 +2037,77 @@ function renderHeatmap() {
   ));
   const personByY = new Map(yPositions.map((position, index) => [position, visiblePeople[index]]));
   const colors = {
-    day: "rgba(0, 144, 242, 0.56)",
     night: "rgba(15, 66, 148, 0.88)",
     other: "rgba(215, 175, 0, 0.50)",
     "outpatient-double": "rgba(215, 175, 0, 0.85)",
     previous: "rgba(100, 116, 139, 0.42)",
+    rest: "rgba(0, 0, 0, 0)",
     none: "rgba(232, 238, 245, 0.92)",
     xray: "rgba(0, 144, 242, 0.62)",
     ct: "rgba(34, 160, 120, 0.55)",
     us: "rgba(220, 120, 160, 0.55)",
     conflict: "rgba(220, 38, 38, 0.78)",
   };
-  const shiftLabels = Object.fromEntries(columns);
+  // 有科室夜班的白班格用同色系深色，与仅白班区分。
+  const nightShiftColors = {
+    xray: "rgba(0, 86, 160, 0.92)",
+    ct: "rgba(14, 104, 76, 0.92)",
+    us: "rgba(162, 52, 104, 0.92)",
+    other: "rgba(150, 112, 0, 0.92)",
+  };
+  const shiftLabels = Object.fromEntries(columns.map(([id, label]) => [id, tableColumnLabel(id, label)]));
   Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
+  const reportConflictsByDate = new Map(heatmapDates.map(dateKey => [dateKey, xrayReportConflictColumns(dateKey)]));
+  const dateLabelByKey = new Map(heatmapDates.map((dateKey) => [dateKey, dateLabel(dateKey)]));
   const fixedMarks = fixedAnnotationsForDates(heatmapDates);
   const points = visiblePeople.flatMap((person, personIndex) => heatmapDates.map((dateKey, dateIndex) => {
     const x = dateIndex + Math.floor(dateIndex / 7);
-    const shifts = shiftsFor(person, dateKey);
+    const allShifts = shiftsFor(person, dateKey);
+    const shifts = heatmapShiftsForCampus(allShifts);
+    const campusHidden = allShifts.length > 0 && !shifts.length;
     const key = `${person}::${dateKey}`;
-    const stored = preferences[key];
-    const manual = manualPreferences[key];
-    const preference = heatmapPreferenceForCell(stored, manual);
+    const stored = campusHidden ? "" : preferences[key];
+    const manual = campusHidden ? "" : manualPreferences[key];
+    // 版本内的休假申请只随本版本显示，不写入整个周期共用的标注。
+    const request = campusHidden ? "" : versionRequest(person, dateKey);
+    const original = request && manualPreferences[key];
+    const clash = original && original !== request;
+    const preference = request || heatmapPreferenceForCell(stored, manual);
     const planned = pendingFixedAnnotation(fixedMarks[key], stored, manual, shifts);
     const effective = effectivePreference(preference, shifts);
     const parsed = parsePreference(effective);
     const restHonored = parsed.content === "rest" && shifts.length === 0;
     const category = planned?.category || mainHeatmapCategory(preference, shifts);
-    const swapCategory = swapCategoryFor(person, dateKey);
+    const categoryForCell = swapCategoryFor(person, dateKey);
+    const swapCategory = categoryForCell && shiftIdsForSwapCategory(person, dateKey, categoryForCell).some(id => shifts.includes(id))
+      ? categoryForCell : null;
     const isSwapSelected = Boolean(heatmapSwapSource
       && person === heatmapSwapSource.person
       && dateKey === heatmapSwapSource.dateKey);
     const isSwapCandidate = isHeatmapSwapCandidate(person, dateKey, swapCategory);
-    const streak = streakSeverityByCell.get(`${person}::${dateKey}`);
+    const streak = !campusHidden && streakSeverityByCell.get(`${person}::${dateKey}`);
     const streakSeverity = streak?.level;
-    const nightStreakLength = nightStreakByCell.get(`${person}::${dateKey}`);
-    const doubleWeekendNight = doubleWeekendNightCells.has(`${person}::${dateKey}`);
-    const quotaWeekIssue = quotaWeekIssues.get(`${person}::${dateKey}`);
+    const nightStreakLength = !campusHidden && nightStreakByCell.get(key);
+    const doubleWeekendNight = !campusHidden && doubleWeekendNightCells.has(key);
+    const quotaWeekIssue = !campusHidden && quotaWeekIssues.get(`${person}::${dateKey}`);
     const searchMatched = searchMatchedPeople.has(person);
-    const hasWhiteConflict = whiteShiftIdsFor(person, dateKey).length > 1;
+    const hasWhiteConflict = !campusHidden && whiteShiftIdsFor(person, dateKey).length > 1;
+    const nightShiftColor = !campusHidden && hasDepartmentNight(shifts) ? nightShiftColors[category] : "";
+    const reportConflict = reportConflictsByDate.get(dateKey).some(id => shifts.includes(id));
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
-    const { day, weekday } = dateLabel(dateKey);
+    const { day, weekday } = dateLabelByKey.get(dateKey);
     const issues = [
+      request && (clash || request !== "annual-leave") && { level: clash ? "danger" : "warn", text: describePreference(request) + "申请" +
+        (clash ? "，与原标注“" + describePreference(original) + "”重叠，待核" : "") },
       hasWhiteConflict && { level: "danger", text: "同日多白班" },
+      reportConflict && { level: "danger", text: "东、西区X线报告合计每天最多1人" },
       parsed.content === "rest" && !restHonored && { level: "danger", text: "普休未满足" },
       ...overCapacityShifts.map((columnId) => ({
         level: "danger",
-        text: `${columnId === coordinationColumnId ? "超声统筹" : shiftLabels[columnId] || columnId}超过${columnId === coordinationColumnId ? coordinationCapacity(dateKey) : assistantDailyCaps[columnId]}人`,
+        text: `${columnId === coordinationColumnId ? "超声统筹" : shiftLabels[columnId] || columnId}超过${columnId === coordinationColumnId ? coordinationCapacity(dateKey) : (isRules2027Period() ? dailyCaps2027 : assistantDailyCaps)[columnId]}人`,
       })),
       streak && {
         level: streak.level === "streak-over" ? "danger" : "warn",
@@ -1821,31 +2132,32 @@ function renderHeatmap() {
       x,
       y: yPositions[personIndex],
       value: 1,
-      color: hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
-        : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "transparent"
-          : colors[category],
-      className: pointClassName,
-      dataLabels: { color: heatmapLabelColor(category, hasWhiteConflict || overCapacityShifts.length > 0 || (parsed.content === "rest" && !restHonored)) },
+      color: clash ? "#ffbf80" : campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
+        : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "rgba(0, 0, 0, 0)"
+          : nightShiftColor || colors[category],
+      className: reportConflict ? `${pointClassName} xray-report-conflict` : pointClassName,
+      dataLabels: { color: heatmapLabelColor(nightShiftColor ? "night" : category, hasWhiteConflict || overCapacityShifts.length > 0 || (parsed.content === "rest" && !restHonored)) },
       custom: {
         person,
         personLabel: displayReportName(person, shifts.find((shift) => shift.startsWith("us-")) || ""),
-        manualAnnotation: describePreference(manualPreferenceForCell(person, dateKey)),
+        campusHidden,
+        manualAnnotation: campusHidden ? "" : describePreference(manualPreferenceForCell(person, dateKey)),
         plannedAnnotation: planned?.label || "",
-        actualShifts: labels.join("、"),
+        actualShifts: campusHidden ? `无${heatmapCampus === "east" ? "东区" : "西区"}排班` : labels.join("、"),
         dateKey,
         dateLabel: `${day} ${weekday}`,
         issues,
-        marker: planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
+        marker: clash ? (request === "annual-leave" ? "年?" : "休?") : request === "no-night" ? "不夜" : request === "annual-leave" ? "年"
+          : campusHidden ? "" : planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
         noNight: parsed.content === "no-night",
         conflict: hasWhiteConflict,
         category: swapCategory,
         swappable: isAuthenticated && Boolean(swapCategory),
         streakSeverity,
-        nightStreakLength,
       },
     };
   }));
-  const chartHeight = 48 + 28 + (yPositions.at(-1) + 1.1) * heatmapCellSize;
+  const chartHeight = 38 + 22 + (yPositions.at(-1) + 1.1) * heatmapCellSize;
   const chartWidth = chartHorizontalMargins + axisCategories.length * heatmapCellSize;
   const nextLayoutKey = JSON.stringify([heatmapDates, visiblePeople, heatmapCellSize]);
   container.style.height = `${chartHeight}px`;
@@ -1853,7 +2165,6 @@ function renderHeatmap() {
   if (heatmapChart && heatmapLayoutKey === nextLayoutKey && container.querySelector(".heatmap-chart-host")) {
     heatmapChart.series[0].setData(points, false, false, false);
     heatmapChart.redraw(false);
-    refreshLiveCharts();
     return;
   }
   container.innerHTML = "";
@@ -1867,13 +2178,13 @@ function renderHeatmap() {
   const frozenXAxis = document.createElement("div");
   frozenXAxis.className = "heatmap-frozen-x";
   frozenXAxis.innerHTML = axisCategories.map((label, index) => label
-    ? `<span data-axis-x="${index}" style="left:${86 + (index + 0.5) * heatmapCellSize}px">${label}</span>`
+    ? `<span data-axis-x="${index}" style="left:${70 + (index + 0.5) * heatmapCellSize}px">${label}</span>`
     : "").join("");
   const frozenYAxis = document.createElement("div");
   frozenYAxis.className = "heatmap-frozen-y";
   const yAxisRange = yPositions.at(-1) + 1.1;
   frozenYAxis.innerHTML = yPositions.map((position, index) => (
-    `<span style="top:${48 + ((position + 0.55) / yAxisRange) * (chartHeight - 48 - 28)}px">${visiblePeople[index]}</span>`
+    `<span style="top:${38 + ((position + 0.55) / yAxisRange) * (chartHeight - 38 - 22)}px">${visiblePeople[index]}</span>`
   )).join("");
   refreshLiveCharts();
   stage.append(chartHost, frozenXAxis, frozenYAxis);
@@ -1886,10 +2197,10 @@ function renderHeatmap() {
       backgroundColor: "transparent",
       animation: false,
       spacing: [0, 0, 0, 0],
-      marginTop: 48,
-      marginRight: 16,
-      marginBottom: 28,
-      marginLeft: 86,
+      marginTop: 38,
+      marginRight: 13,
+      marginBottom: 22,
+      marginLeft: 70,
       alignTicks: false,
       events: {
         render() { alignHeatmapDateLabels(this, frozenXAxis); },
@@ -1944,9 +2255,9 @@ function renderHeatmap() {
       formatter() { return manualTooltipHTML((this.point || this).custom); },
       backgroundColor: "rgba(255, 255, 255, 0.98)",
       borderColor: "#b8c8da",
-      borderRadius: 8,
+      borderRadius: 6,
       shadow: true,
-      style: { color: "#26384f", fontSize: "12px" },
+      style: { color: "#26384f", fontSize: "10px" },
     },
     plotOptions: {
       series: {
@@ -1954,6 +2265,8 @@ function renderHeatmap() {
         clip: false,
         states: { inactive: { opacity: 1 } },
         point: { events: { click() {
+          lastHeatmapPointClickAt = Date.now();
+          if (this.options.custom.campusHidden) return;
           if (annotationMode) handleHeatmapAnnotationClick(this.options.custom.person, this.options.custom.dateKey);
           else handleHeatmapSwapClick(this.options.custom);
         } } },
@@ -1979,7 +2292,7 @@ function renderHeatmap() {
         overflow: "allow",
         allowOverlap: true,
         formatter() { return this.point.options.custom?.marker || ""; },
-        style: { color: "#27364a", fontSize: "11px", fontWeight: "700", textOutline: "none" },
+        style: { color: "#27364a", fontSize: "9px", fontWeight: "700", textOutline: "none" },
       },
     }],
   });
@@ -2010,11 +2323,35 @@ function fitWorksheetColumns(sheet, { min = 8, max = 64, padding = 2 } = {}) {
   });
 }
 
+let excelLibraryLoad;
+
+function loadExcelLibrary() {
+  if (window.ExcelJS) return Promise.resolve();
+  if (!excelLibraryLoad) {
+    excelLibraryLoad = new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "./assets/exceljs.min.js";
+      const fail = () => {
+        script.remove();
+        reject(new Error("Excel 工具加载失败，请重试"));
+      };
+      script.onload = () => window.ExcelJS ? resolve() : fail();
+      script.onerror = fail;
+      document.head.appendChild(script);
+    }).catch(error => {
+      excelLibraryLoad = null;
+      throw error;
+    });
+  }
+  return excelLibraryLoad;
+}
+
 async function exportExcel() {
   const button = document.querySelector("#export-button");
   button.disabled = true;
   button.textContent = "导出中…";
   try {
+    await loadExcelLibrary();
     const workbook = new window.ExcelJS.Workbook();
     workbook.creator = "科室排班总览";
     const exportColumns = scheduleTableColumns();
@@ -2023,6 +2360,7 @@ async function exportExcel() {
     const header = totalSheet.getRow(1);
     header.height = 25;
     const exportColumnFills = Object.fromEntries(exportColumns.map(([id]) => {
+      if (campusOfColumn(id) === "east") return [id, "FF" + tableColumnFill(id).slice(1).toUpperCase()];
       if (id.startsWith("xray-")) return [id, "FFFFF2CC"];
       if (id.startsWith("ct-")) return [id, "FFE0EAF6"];
       if (id.startsWith("us-")) return [id, "FFE3ECDB"];
@@ -2069,7 +2407,7 @@ async function exportExcel() {
         if (ultrasoundSupervisionEnabled && id.startsWith("us-room-")) {
           return roomRosterEntries(schedule[dateKey], id, names).map(reportRosterEntryText).join("、");
         }
-        return (id === "night" ? sortNightRoster(names) : names).map((name) => displayReportName(name, id)).join("、");
+        return (hasDepartmentNight([id]) ? sortNightRoster(names) : names).map((name) => displayReportName(name, id)).join("、");
       })]);
       row.eachCell((cell, columnNumber) => {
         const text = String(cell.value ?? "").trim();
@@ -2112,7 +2450,7 @@ async function exportExcel() {
       return {
         category: unmetRest ? "conflict" : category,
         marker: mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
-        hasNight: shifts.includes("night") || shifts.includes("outpatient-night"),
+        hasNight: hasDepartmentNight(shifts) || shifts.includes("outpatient-night"),
         clear,
       };
     };
@@ -2199,7 +2537,7 @@ function scheduleFromWorksheet(sheet) {
   header.eachCell((cell, columnNumber) => {
     if (columnNumber === 1) return;
     const label = String(cell.text ?? cell.value ?? "").trim();
-    const columnId = label === "超声统筹" ? coordinationColumnId : columns.find(([, columnLabel]) => columnLabel === label)?.[0];
+    const columnId = columnIdFromTableLabel(label);
     if (columnId) columnIds[columnNumber] = columnId;
   });
   if (!columnIds.some(Boolean)) throw new Error("未识别岗位列，请使用本页导出的「排班总表」");
@@ -2225,7 +2563,7 @@ function scheduleFromWorksheet(sheet) {
         });
         return;
       }
-      day[columnId] = columnId === "night" ? sortNightRoster(kept) : kept;
+      day[columnId] = hasDepartmentNight([columnId]) ? sortNightRoster(kept) : kept;
     });
     nextSchedule[dateKey] = day;
   });
@@ -2266,7 +2604,7 @@ function importTargetPeriod(dateKeys, periodKeys) {
 
 async function importBaseFor(periodKey, knownVersions) {
   if (periodKey === currentPeriodKey) {
-    return { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences), supervision: ultrasoundSupervisionEnabled };
+    return { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences), supervision: ultrasoundSupervisionEnabled, source: currentVersion?.payload };
   }
   const meta = knownVersions
     .filter((item) => item.periodKey === periodKey)
@@ -2279,10 +2617,11 @@ async function importBaseFor(periodKey, knownVersions) {
     basePreferences = annotations?.found ? annotations.annotations?.preferences : meta.payload.preferences;
   }
   return {
-    schedule: cloneData(meta.payload.schedule || {}),
+    schedule: migrateEastColumns(cloneData(meta.payload.schedule || {}), meta.payload.campuses),
     preferences: cloneData(basePreferences || {}),
     manualPreferences: await fetchManualPreferences(periodKey, basePreferences || {}),
     supervision: Boolean(meta.payload.ultrasoundSupervision?.enabled),
+    source: meta.payload,
   };
 }
 
@@ -2301,6 +2640,7 @@ async function importExcelFile(file) {
     if (!canEdit && !(await enterEditorMode())) return;
     if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
     await ScheduleApi.ensureAccess();
+    await loadExcelLibrary();
     const workbook = new window.ExcelJS.Workbook();
     await workbook.xlsx.load(await file.arrayBuffer());
     const sheet = workbook.getWorksheet("排班总表") || workbook.worksheets[0];
@@ -2333,6 +2673,8 @@ async function importExcelFile(file) {
       status: "Excel导入",
       periodKey,
       savedAt: new Date().toISOString(),
+      ...(base.source?.requests ? { requests: cloneData(base.source.requests) } : {}),
+      ...(base.source?.closures ? { closures: cloneData(base.source.closures) } : {}),
       ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
       preferences: importedPreferences,
       schedule: cloneData(schedule),
@@ -2567,6 +2909,16 @@ function roomCountsByPerson() {
 function refreshLiveCharts() {
   renderRoomChart();
   renderWeekendStatsChart();
+  renderCampusStatsChart();
+}
+
+function queueLiveChartsRefresh() {
+  if (liveChartsRefreshPending) return;
+  liveChartsRefreshPending = true;
+  window.requestAnimationFrame(() => {
+    liveChartsRefreshPending = false;
+    refreshLiveCharts();
+  });
 }
 
 function statsTooltipTitle(x, names) {
@@ -2595,14 +2947,14 @@ function renderRoomChart() {
     roomChart = null;
   }
   roomChart = window.Highcharts.chart(host, {
-    chart: { type: "column", backgroundColor: "transparent", spacing: [12, 8, 4, 8] },
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
     title: { text: undefined },
     accessibility: { enabled: false },
     credits: { enabled: false },
-    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "11px", fontWeight: "700" } },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
     xAxis: {
       categories: people,
-      labels: { rotation: -60, style: { fontSize: "10px", color: "#26384f" } },
+      labels: { rotation: -60, style: { fontSize: "9px", color: "#26384f" } },
       lineColor: "#dce4ed",
       tickLength: 0,
       plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
@@ -2610,27 +2962,39 @@ function renderRoomChart() {
     yAxis: {
       min: 0,
       allowDecimals: false,
-      title: { text: "天数", style: { fontSize: "11px", color: "#667085" } },
+      title: { text: "天数", style: { fontSize: "9.5px", color: "#667085" } },
       gridLineColor: "#eef2f7",
-      stackLabels: { enabled: true, style: { fontSize: "10px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
+      stackLabels: { enabled: true, style: { fontSize: "9px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
     },
     tooltip: {
-      shared: true,
+      shared: false,
+      style: { fontSize: "10px" },
       formatter() {
-        const rows = this.points.map((point) => `${point.series.name}：${point.y}天`).join("<br>");
-        const total = this.points.reduce((sum, point) => sum + point.y, 0);
-        return `${statsTooltipTitle(this.x, people)}<br>${rows}<br>合计：${total}天`;
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        const total = Number.isFinite(this.total) ? `（合计：${this.total}天）` : "";
+        return `${statsTooltipTitle(this.x, people)}<br>${dot} ${this.series.name}：<b>${this.y}天</b>${total}`;
       },
     },
     plotOptions: {
       column: {
         stacking: "normal",
         borderWidth: 0,
-        maxPointWidth: 26,
+        maxPointWidth: 21,
         animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
         dataLabels: {
           enabled: true,
-          style: { fontSize: "10px", fontWeight: "700", textOutline: "none" },
+          style: { fontSize: "9px", fontWeight: "700", textOutline: "none" },
           formatter() {
             return this.y ? this.y : null;
           },
@@ -2652,10 +3016,6 @@ function personWorksOnScheduleDay(person, dateKey) {
 function weekendStatsByPerson() {
   const dates = Object.keys(schedule).sort();
   const saturdays = dates.filter((dateKey) => new Date(`${dateKey}T00:00:00`).getDay() === 6);
-  const weekendNights = dates.filter((dateKey) => {
-    const day = new Date(`${dateKey}T00:00:00`).getDay();
-    return day === 0 || day === 6;
-  });
   return new Map(people.map((person) => {
     const doubleWeekends = saturdays.filter((saturday) => {
       const sunday = new Date(`${saturday}T00:00:00`);
@@ -2668,11 +3028,11 @@ function weekendStatsByPerson() {
       return personWorksOnScheduleDay(person, saturday)
         && personWorksOnScheduleDay(person, sundayKey);
     }).length;
-    const weekendNightCount = weekendNights.filter((dateKey) => {
-      const shifts = shiftsFor(person, dateKey);
-      return shifts.includes("night") || shifts.includes("outpatient-night");
+    const weekendNights = dates.filter(dateKey => {
+      const day = new Date(`${dateKey}T00:00:00`).getDay();
+      return (day === 0 || day === 6) && hasWeekendNightShift(person, dateKey);
     }).length;
-    return [person, { doubleWeekends, weekendNights: weekendNightCount }];
+    return [person, { doubleWeekends, weekendNights }];
   }));
 }
 
@@ -2710,14 +3070,14 @@ function renderWeekendStatsChart() {
     weekendStatsChart = null;
   }
   weekendStatsChart = window.Highcharts.chart(host, {
-    chart: { type: "column", backgroundColor: "transparent", spacing: [12, 8, 4, 8] },
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
     title: { text: undefined },
     accessibility: { enabled: false },
     credits: { enabled: false },
-    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "11px", fontWeight: "700" } },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
     xAxis: {
       categories: people,
-      labels: { rotation: -60, style: { fontSize: "10px", color: "#26384f" } },
+      labels: { rotation: -60, style: { fontSize: "9px", color: "#26384f" } },
       lineColor: "#dce4ed",
       tickLength: 0,
       plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
@@ -2725,29 +3085,41 @@ function renderWeekendStatsChart() {
     yAxis: {
       min: 0,
       allowDecimals: false,
-      title: { text: "次数", style: { fontSize: "11px", color: "#667085" } },
+      title: { text: "次数", style: { fontSize: "9.5px", color: "#667085" } },
       gridLineColor: "#eef2f7",
       stackLabels: {
         enabled: true,
-        style: { fontSize: "9px", fontWeight: "700", color: "#344054", textOutline: "none" },
+        style: { fontSize: "8.5px", fontWeight: "700", color: "#344054", textOutline: "none" },
       },
     },
     tooltip: {
-      shared: true,
+      shared: false,
+      style: { fontSize: "10px" },
       formatter() {
-        const rows = this.points.map((point) => `${point.series.name}：${point.y}次`).join("<br>");
-        return `${statsTooltipTitle(this.x, people)}<br>${rows}`;
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        return `${statsTooltipTitle(this.x, people)}<br>${dot} ${this.series.name}：<b>${this.y}次</b>`;
       },
     },
     plotOptions: {
       column: {
         stacking: "normal",
         borderWidth: 0,
-        maxPointWidth: 18,
+        maxPointWidth: 15,
         animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
         dataLabels: {
           enabled: true,
-          style: { fontSize: "9px", fontWeight: "700", textOutline: "none", color: "#ffffff" },
+          style: { fontSize: "8.5px", fontWeight: "700", textOutline: "none", color: "#ffffff" },
           formatter() {
             return this.y ? this.y : null;
           },
@@ -2755,6 +3127,112 @@ function renderWeekendStatsChart() {
       },
     },
     series: seriesData,
+  });
+}
+
+function campusCountsByPerson() {
+  const counts = new Map(people.map((person) => [person, { west: 0, east: 0 }]));
+  Object.values(schedule).forEach((day) => {
+    const westPeople = new Set();
+    const eastPeople = new Set();
+    Object.entries(day || {}).forEach(([columnId, names]) => {
+      if (!Array.isArray(names)) return;
+      const campus = campusOfColumn(columnId);
+      if (campus === "west") names.forEach((person) => westPeople.add(person));
+      else if (campus === "east") names.forEach((person) => eastPeople.add(person));
+    });
+    westPeople.forEach((person) => {
+      const entry = counts.get(person);
+      if (entry) entry.west += 1;
+    });
+    eastPeople.forEach((person) => {
+      const entry = counts.get(person);
+      if (entry) entry.east += 1;
+    });
+  });
+  return counts;
+}
+
+function renderCampusStatsChart() {
+  const host = document.querySelector("#campus-chart");
+  if (!host || !window.Highcharts) return;
+  const counts = campusCountsByPerson();
+  const groupBoundaries = people
+    .map((person, index) => (index > 0 && groupByPerson.get(person) !== groupByPerson.get(people[index - 1])
+      ? index - 0.5
+      : null))
+    .filter((value) => value !== null);
+  if (campusStatsChart && campusStatsChart.series.length === campusChartSeries.length) {
+    campusChartSeries.forEach(([seriesId], index) => {
+      campusStatsChart.series[index].setData(people.map((person) => counts.get(person)[seriesId]), false);
+    });
+    campusStatsChart.redraw();
+    return;
+  }
+  if (campusStatsChart) {
+    campusStatsChart.destroy();
+    campusStatsChart = null;
+  }
+  campusStatsChart = window.Highcharts.chart(host, {
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
+    title: { text: undefined },
+    accessibility: { enabled: false },
+    credits: { enabled: false },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
+    xAxis: {
+      categories: people,
+      labels: { rotation: -60, style: { fontSize: "9px", color: "#26384f" } },
+      lineColor: "#dce4ed",
+      tickLength: 0,
+      plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
+    },
+    yAxis: {
+      min: 0,
+      allowDecimals: false,
+      title: { text: "天数", style: { fontSize: "9.5px", color: "#667085" } },
+      gridLineColor: "#eef2f7",
+      stackLabels: { enabled: true, style: { fontSize: "9px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
+    },
+    tooltip: {
+      shared: false,
+      style: { fontSize: "10px" },
+      formatter() {
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        const total = Number.isFinite(this.total) ? `（合计：${this.total}天）` : "";
+        return `${statsTooltipTitle(this.x, people)}<br>${dot} ${this.series.name}：<b>${this.y}天</b>${total}`;
+      },
+    },
+    plotOptions: {
+      column: {
+        stacking: "normal",
+        borderWidth: 0,
+        maxPointWidth: 21,
+        animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
+        dataLabels: {
+          enabled: true,
+          style: { fontSize: "9px", fontWeight: "700", textOutline: "none" },
+          formatter() {
+            return this.y ? this.y : null;
+          },
+        },
+      },
+    },
+    series: campusChartSeries.map(([seriesId, name, color]) => ({
+      name,
+      color,
+      data: people.map((person) => counts.get(person)[seriesId]),
+    })),
   });
 }
 
@@ -2826,12 +3304,16 @@ function versionMatchesRequest(item, token) {
   return /^\d{1,2}$/.test(token) && periodMonth(item.periodKey) === token;
 }
 
+function scheduleVersionUrl(periodKey) {
+  return new URL(periodMonth(periodKey), document.baseURI);
+}
+
 function rememberPeriodInUrl(periodKey) {
   const month = periodMonth(periodKey);
   if (!month) return;
-  const path = `${new URL(document.baseURI).pathname}${month}`;
-  if (window.location.pathname === path && !window.location.search) return;
-  window.history.replaceState(null, "", path);
+  const url = scheduleVersionUrl(periodKey);
+  if (window.location.pathname === url.pathname && window.location.search === url.search) return;
+  window.history.replaceState(null, "", url);
 }
 
 async function switchPeriod(step) {
@@ -3090,8 +3572,7 @@ function finishHistoryChange(result, notice) {
   annotationStatus = text;
   renderTable();
   renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
+  refreshLiveCharts();
   updateAnnotationToolbar();
   updateUndoButtons();
   if (!result.applied) return;
@@ -3181,6 +3662,8 @@ function makeCloudMeta(version, payload = null) {
     periodKey: version.periodKey,
     cloud: true,
     createdAt: version.createdAt,
+    revision: Number(version.revision || 0),
+    updatedAt: version.updatedAt || "",
     ...(payload ? { payload } : {}),
   };
 }
@@ -3189,27 +3672,6 @@ async function fetchCloudVersions() {
   if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
   const result = await ScheduleApi.listVersions();
   return (result.versions || []).map((item) => makeCloudMeta(item));
-}
-
-async function prefetchCloudVersionPayloads() {
-  if (!globalThis.ScheduleApi) return;
-  const pending = versions.filter((item) => item.cloud && !item.payload);
-  for (const meta of pending) {
-    try {
-      const result = await ScheduleApi.getVersion(meta.id);
-      meta.payload = cloneData(result.version.payload);
-      meta.versionNumber = result.version.versionNumber;
-      meta.periodKey = result.version.periodKey;
-    } catch {
-      // 预加载失败不影响用户稍后按需打开该版本。
-    }
-  }
-}
-
-function scheduleCloudVersionPrefetch() {
-  const start = () => prefetchCloudVersionPayloads();
-  if ("requestIdleCallback" in window) window.requestIdleCallback(start, { timeout: 1500 });
-  else window.setTimeout(start, 300);
 }
 
 function currentPayload(versionNumber, label) {
@@ -3221,6 +3683,8 @@ function currentPayload(versionNumber, label) {
     periodKey: currentPeriodKey || `${dates[0]}_${dates.at(-1)}`,
     savedAt: new Date().toISOString(),
     ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
+    ...(currentVersion?.payload?.requests ? { requests: cloneData(currentVersion.payload.requests) } : {}),
+    ...(currentVersion?.payload?.closures ? { closures: cloneData(currentVersion.payload.closures) } : {}),
     preferences: cloneData(preferences),
     schedule: cloneData(schedule),
   };
@@ -3229,8 +3693,9 @@ function currentPayload(versionNumber, label) {
 function renderVersionOptions(selectedId) {
   const select = document.querySelector("#version-select");
   const periodKey = versions.find((item) => item.id === selectedId)?.periodKey || currentPeriodKey;
-  const periodVersions = versions.filter((item) => !periodKey || item.periodKey === periodKey);
-  select.replaceChildren(...periodVersions.map((item) => new Option(item.label, item.id)));
+  const periodVersions = versions.filter((item) => (!periodKey || item.periodKey === periodKey) && item.cloud);
+  const options = periodVersions.map((item) => new Option(item.label, item.id));
+  select.replaceChildren(...options);
   if (selectedId) select.value = selectedId;
   updatePeriodNav(periodKey);
 }
@@ -3255,7 +3720,7 @@ async function saveAsNewVersion() {
     ];
     const nextVersionNumber = Math.max(29, ...versionNumbers) + 1;
     const defaultLabel = nextScheduleLabel([...versions, ...cloudVersions], currentPeriodKey);
-    const enteredLabel = window.prompt("为排班版本命名（最多60字）", defaultLabel);
+    const enteredLabel = await window.ScheduleDialog.ask({ title: "版本名称", value: defaultLabel, accept: "保存" });
     if (enteredLabel === null) return;
     const label = enteredLabel.trim() || defaultLabel;
     if (label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) {
@@ -3295,83 +3760,205 @@ async function saveAsNewVersion() {
   }
 }
 
-async function loadVersion(versionId) {
+const lastScheduleViewKey = "schedule:last-view:v1";
+
+function mergeCloudVersions(cloudVersions) {
+  const previousById = new Map(versions.map((item) => [item.id, item]));
+  return cloudVersions.map((meta) => {
+    const prev = previousById.get(meta.id);
+    const source = prev?.payload ? prev : null;
+    if (!source) return meta;
+    const sameRevision = meta.revision > 0 && Number(source.revision || 0) === meta.revision;
+    const sameUpdatedAt = !meta.revision && Boolean(meta.updatedAt) && meta.updatedAt === source.updatedAt;
+    if (sameRevision || sameUpdatedAt) {
+      return { ...meta, payload: cloneData(source.payload) };
+    }
+    return meta;
+  });
+}
+
+async function fetchVersionPayload(meta, preloaded = null) {
+  if (!meta) throw new Error("未找到排班版本");
+  if (meta.payload) return cloneData(meta.payload);
+  if (!meta.cloud) throw new Error("仅支持加载云端排班版本");
+  if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+  let request = inFlightVersionFetches.get(meta.id);
+  if (!request) {
+    request = (async () => {
+      const result = await preloaded?.version || await ScheduleApi.getVersion(meta.id);
+      if (!result?.version?.payload) throw new Error("读取云端排班详情失败");
+      return result.version;
+    })();
+    inFlightVersionFetches.set(meta.id, request);
+    const finishRequest = () => {
+      if (inFlightVersionFetches.get(meta.id) === request) inFlightVersionFetches.delete(meta.id);
+    };
+    request.then(finishRequest, finishRequest);
+  }
+  const versionData = await request;
+  const payload = cloneData(versionData.payload);
+  meta.payload = payload;
+  meta.versionNumber = versionData.versionNumber;
+  meta.periodKey = versionData.periodKey;
+  meta.revision = Number(versionData.revision || 0);
+  if (versionData.updatedAt) meta.updatedAt = versionData.updatedAt;
+  return cloneData(payload);
+}
+
+async function preloadPeriodVersions(periodKey) {
+  if (!periodKey || !globalThis.ScheduleApi) return;
+  const targets = versions.filter((item) => item.cloud && item.periodKey === periodKey && !item.payload);
+  if (!targets.length) return;
+  let cursor = 0;
+  const concurrency = Math.min(3, targets.length);
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (cursor < targets.length) {
+      const target = targets[cursor];
+      cursor += 1;
+      if (target.payload) continue;
+      try {
+        await fetchVersionPayload(target);
+      } catch {
+        // 后台预加载失败不影响当前页面。
+      }
+    }
+  });
+  await Promise.all(workers);
+}
+
+function preloadLastScheduleView(requestedPeriod) {
+  let hint;
+  try {
+    hint = JSON.parse(sessionStorage.getItem(lastScheduleViewKey));
+  } catch {
+    return null;
+  }
+  const account = ScheduleApi.currentAccount();
+  if (!account || hint?.account !== account
+      || typeof hint.id !== "string" || typeof hint.periodKey !== "string"
+      || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(hint.id)
+      || !/^\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}$/.test(hint.periodKey)
+      || (requestedPeriod && !versionMatchesRequest(hint, requestedPeriod))) return null;
+  return {
+    id: hint.id,
+    periodKey: hint.periodKey,
+    version: ScheduleApi.getVersion(hint.id).catch(() => null),
+    marks: ScheduleApi.getAnnotations(annotationKeyFor(hint.periodKey)).catch(() => null),
+    manual: ScheduleApi.getAnnotations(manualAnnotationVersionKey(hint.periodKey)).catch(() => null),
+  };
+}
+
+function rememberLastScheduleView(id, periodKey) {
+  const account = ScheduleApi.currentAccount();
+  if (!account) return;
+  try {
+    sessionStorage.setItem(lastScheduleViewKey, JSON.stringify({ account, id, periodKey }));
+  } catch {
+    // 刷新预加载不影响正常读取排班。
+  }
+}
+
+async function loadVersion(versionId, preloaded = null) {
   const revision = ++versionLoadRevision;
   const meta = versions.find((item) => item.id === versionId);
   if (!meta) throw new Error("未找到排班版本");
   const loading = document.querySelector("#loading-screen");
-  loading.textContent = `正在载入${meta.label}…`;
-  const loadingTimer = window.setTimeout(() => {
-    if (revision === versionLoadRevision) loading.classList.remove("is-hidden");
-  }, 120);
-  let payload;
-  if (meta.payload) {
-    payload = cloneData(meta.payload);
+  const instantReady = Boolean(
+    meta.payload
+    && meta.periodKey
+    && annotationsByPeriod.has(meta.periodKey)
+    && manualAnnotationsByPeriod.has(meta.periodKey),
+  );
+  let loadingTimer = 0;
+  if (!instantReady) {
+    loading.textContent = `正在载入${meta.label}…`;
+    loadingTimer = window.setTimeout(() => {
+      if (revision === versionLoadRevision) loading.classList.remove("is-hidden");
+    }, 120);
+  }
+  const payload = meta.payload
+    ? cloneData(meta.payload)
+    : await fetchVersionPayload(meta, preloaded);
+  if (revision !== versionLoadRevision) return;
+  const periodKey = payload.periodKey || meta.periodKey || "";
+  const periodPreload = preloaded?.periodKey === periodKey ? preloaded : null;
+  const cachedPreferences = annotationsByPeriod.get(periodKey);
+  const cachedManual = manualAnnotationsByPeriod.get(periodKey);
+  const cachedBoundary = boundaryByPeriod.get(periodKey);
+  let preferenceError = false;
+  let effectiveMarks;
+  let manualMarks;
+  if (cachedPreferences && cachedManual && !manualAnnotationSourceErrors.has(periodKey)) {
+    effectiveMarks = cloneData(cachedPreferences);
+    manualMarks = cloneData(cachedManual);
   } else {
-    if (!meta.cloud) throw new Error("仅支持加载云端排班版本");
-    if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
-    const result = await ScheduleApi.getVersion(meta.id);
-    if (revision !== versionLoadRevision) return;
-    payload = cloneData(result.version.payload);
-    meta.payload = payload;
-    meta.versionNumber = result.version.versionNumber;
-    meta.periodKey = result.version.periodKey;
-    meta.revision = Number(result.version.revision || 0);
+    const storedPreferences = cachedPreferences
+      ? Promise.resolve(cachedPreferences)
+      : (async () => await periodPreload?.marks || await ScheduleApi.getAnnotations(annotationKeyFor(periodKey)))().then(result =>
+          result.found ? result.annotations?.preferences || {} : payload.preferences || {}
+        ).catch(() => {
+          preferenceError = true;
+          return payload.preferences || {};
+        });
+    [effectiveMarks, manualMarks] = await Promise.all([
+      storedPreferences,
+      fetchManualPreferences(periodKey, storedPreferences, false, periodPreload?.manual),
+    ]);
   }
   if (revision !== versionLoadRevision) return;
-  schedule = cloneData(payload.schedule);
+  const boundaryResult = cachedBoundary ? null : loadPeriodBoundary(periodKey);
+  schedule = migrateEastColumns(cloneData(payload.schedule), payload.campuses);
   normalizeNightRosters();
   ultrasoundSupervisionEnabled = Boolean(payload.ultrasoundSupervision?.enabled);
   applyUltrasoundAllocation();
-  preferences = cloneData(payload.preferences || {});
   currentVersion = meta;
-  currentPeriodKey = payload.periodKey || meta.periodKey || "";
-  if (annotationsByPeriod.has(currentPeriodKey)) {
-    preferences = cloneData(annotationsByPeriod.get(currentPeriodKey));
-    annotationStatus = "已载入本周期标注";
-  } else {
-    try {
-      if (globalThis.ScheduleApi) {
-        const annotationResult = await ScheduleApi.getAnnotations(annotationVersionKey());
-        if (revision !== versionLoadRevision) return;
-        if (annotationResult.found) {
-          preferences = cloneData(annotationResult.annotations?.preferences || {});
-          annotationStatus = "";
-        } else {
-          annotationStatus = "";
-        }
-      }
-    } catch {
-      annotationStatus = "云端标注暂时无法读取，当前显示版本内已有标注";
-    }
-    annotationsByPeriod.set(currentPeriodKey, cloneData(preferences));
-  }
-  const loadedManualPreferences = await fetchManualPreferences(currentPeriodKey, preferences);
-  if (revision !== versionLoadRevision) return;
-  manualPreferences = loadedManualPreferences;
-  manualAnnotationsByPeriod.set(currentPeriodKey, cloneData(manualPreferences));
-  const boundary = await loadPeriodBoundary(currentPeriodKey);
-  if (revision !== versionLoadRevision) return;
-  boundaryStaffByDate = boundary.staff;
-  boundaryNeutralByDate = boundary.neutral;
-  boundaryNightByDate = boundary.night;
+  currentPeriodKey = periodKey;
+  preferences = cloneData(effectiveMarks);
+  manualPreferences = manualMarks;
+  annotationsByPeriod.set(periodKey, cloneData(preferences));
+  manualAnnotationsByPeriod.set(periodKey, cloneData(manualPreferences));
+  annotationStatus = preferenceError ? "云端标注暂时无法读取，当前显示版本内已有标注" : "";
+  boundaryStaffByDate = cachedBoundary ? cloneData(cachedBoundary.staff) : {};
+  boundaryNeutralByDate = cachedBoundary ? cloneData(cachedBoundary.neutral) : {};
+  boundaryNightByDate = cachedBoundary ? cloneData(cachedBoundary.night) : {};
   tableMoveSource = null;
-  tableStatus = canEdit ? "拖动姓名换班" : "游客账号 · 只读查看";
+  tableStatus = "";
   heatmapSwapSource = null;
-  heatmapSwapStatus = canEdit ? "点格换班" : "只读预览 · 点格查看可换班位置";
+  heatmapSwapStatus = "";
   updatePeriodDisplay(payload.periodKey || currentPeriodKey);
   document.querySelector("#day-count").textContent = Object.keys(schedule).length;
   renderVersionOptions(meta.id);
   rememberPeriodInUrl(currentPeriodKey);
+  rememberLastScheduleView(meta.id, periodKey);
   clearUndoHistory();
   renderTable();
-  renderHeatmap();
-  renderRoomChart();
-  renderWeekendStatsChart();
   updateAnnotationToolbar();
   rememberCollabBase(Number(meta.revision || 0), syncedAnnotationAt);
   window.clearTimeout(loadingTimer);
   loading.classList.add("is-hidden");
+  let chartsRendered = false;
+  if (boundaryResult) {
+    void boundaryResult.then((boundary) => {
+      if (revision !== versionLoadRevision) return;
+      boundaryStaffByDate = boundary.staff;
+      boundaryNeutralByDate = boundary.neutral;
+      boundaryNightByDate = boundary.night;
+      if (chartsRendered) renderHeatmap();
+    });
+  }
+  const renderCharts = () => {
+    if (revision !== versionLoadRevision) return;
+    renderHeatmap();
+    refreshLiveCharts();
+    chartsRendered = true;
+    window.dispatchEvent(new Event("schedule-table-ready"));
+    void preloadPeriodVersions(periodKey);
+  };
+  if (instantReady) {
+    window.requestAnimationFrame(renderCharts);
+  } else {
+    window.requestAnimationFrame(() => window.setTimeout(renderCharts, 0));
+  }
 }
 
 function clearLegacyLocalScheduleData() {
@@ -3384,18 +3971,23 @@ function clearLegacyLocalScheduleData() {
   }
 }
 
+function hasPendingLocalSync() {
+  return Boolean(scheduleSaveTimer || scheduleSaving || annotationSaveTimer || annotationSyncing);
+}
+
 function startCollabPolling() {
   window.clearInterval(collabTimer);
   const tick = () => {
     syncLiveCollab();
   };
   collabTimer = window.setInterval(tick, 2500);
-  tick();
 }
 
 async function syncLiveCollab() {
-  if (!currentVersion?.cloud || !currentVersion?.id || !globalThis.ScheduleApi || collabApplying || tableDragActive) return;
+  if (!currentVersion?.cloud || !currentVersion?.id || !globalThis.ScheduleApi) return;
+  if (collabApplying || collabInFlight || tableDragActive || document.hidden || hasPendingLocalSync()) return;
   const annotationKey = annotationVersionKey();
+  collabInFlight = true;
   let snapshot;
   try {
     snapshot = canEdit && ScheduleApi.hasToken()
@@ -3403,6 +3995,8 @@ async function syncLiveCollab() {
       : await ScheduleApi.liveStatus(currentVersion.id, annotationKey);
   } catch {
     return;
+  } finally {
+    collabInFlight = false;
   }
   renderPresence(snapshot.editors);
   const revision = Number(snapshot.revision || 0);
@@ -3413,19 +4007,21 @@ async function syncLiveCollab() {
     syncedAnnotationAt = annotationAt;
     return;
   }
-  if (scheduleSaveTimer || annotationSyncing) return;
+  if (hasPendingLocalSync() || tableDragActive) return;
   const versionId = currentVersion.id;
   collabApplying = true;
   try {
-    const result = await ScheduleApi.getVersion(versionId);
-    if (currentVersion?.id !== versionId) return;
-    const annotation = await ScheduleApi.getAnnotations(annotationKey).catch(() => null);
-    const remoteSchedule = result.version.payload?.schedule || {};
+    const [result, annotation] = await Promise.all([
+      ScheduleApi.getVersion(versionId),
+      ScheduleApi.getAnnotations(annotationKey).catch(() => null),
+    ]);
+    if (currentVersion?.id !== versionId || hasPendingLocalSync() || tableDragActive) return;
+    const remoteSchedule = migrateEastColumns(cloneData(result.version.payload?.schedule || {}), result.version.payload?.campuses);
     const remotePreferences = annotation?.found
       ? (annotation.annotations?.preferences || {})
       : (result.version.payload?.preferences || {});
     const remoteManualPreferences = await fetchManualPreferences(currentPeriodKey, remotePreferences, true);
-    if (currentVersion?.id !== versionId || tableDragActive) return;
+    if (currentVersion?.id !== versionId || hasPendingLocalSync() || tableDragActive) return;
     const keptLocal = rebaseOntoRemote(remoteSchedule, remotePreferences, remoteManualPreferences);
     syncedRevision = Number(result.version.revision || revision);
     syncedAnnotationAt = annotation?.annotations?.updatedAt || annotationAt;
@@ -3436,8 +4032,7 @@ async function syncLiveCollab() {
     }
     renderTable();
     renderHeatmap();
-    renderRoomChart();
-    renderWeekendStatsChart();
+    queueLiveChartsRefresh();
     if (keptLocal && canEdit) queueSilentScheduleSave("正在合并其他人的修改…");
   } catch {
     // 下一轮继续拉取。
@@ -3446,15 +4041,29 @@ async function syncLiveCollab() {
   }
 }
 
+function selectPreferredVersion(list, requestedVersion, requestedPeriod) {
+  const periods = [...new Set(list.map((item) => item.periodKey).filter(Boolean))].sort();
+  const latestPeriod = periods.at(-1);
+  return (requestedVersion && list.find((item) => item.id === requestedVersion))
+    || (requestedPeriod && list.find((item) => versionMatchesRequest(item, requestedPeriod)))
+    || list.find((item) => item.periodKey === latestPeriod)
+    || list[0]
+    || null;
+}
+
+
 async function init() {
   const loading = document.querySelector("#loading-screen");
   try {
+    const requestedVersion = new URLSearchParams(window.location.search).get("version");
+    const requestedPeriod = requestedPeriodToken();
     clearLegacyLocalScheduleData();
+    if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
+
     loading.textContent = "正在从云端载入排班…";
     loading.classList.remove("is-hidden");
-    if (!globalThis.ScheduleApi) throw new Error("排班云端接口未加载");
     await signInToSchedule();
-    loading.textContent = "正在从云端载入排班…";
+    const preloaded = preloadLastScheduleView(requestedPeriod);
     const [rosterResult, cloudVersions] = await Promise.all([
       ScheduleApi.getRoster(),
       fetchCloudVersions(),
@@ -3462,15 +4071,11 @@ async function init() {
     applyRoster(rosterResult.roster);
     versions = cloudVersions;
     if (!versions.length) throw new Error("云端暂无排班版本");
-    renderVersionOptions();
     document.querySelector("#people-count").textContent = people.length;
-    const requestedPeriod = requestedPeriodToken();
-    const latestPeriod = knownPeriodKeys().at(-1);
-    const preferred = versions.find((item) => versionMatchesRequest(item, requestedPeriod))
-      || versions.find((item) => item.periodKey === latestPeriod)
-      || versions[0];
-    await loadVersion(preferred.id);
-    scheduleCloudVersionPrefetch();
+    document.querySelector("#role-count").textContent = scheduleTableColumns().length;
+    const preferred = selectPreferredVersion(versions, requestedVersion, requestedPeriod);
+    renderVersionOptions(preferred.id);
+    await loadVersion(preferred.id, preloaded?.id === preferred.id ? preloaded : null);
     startCollabPolling();
   } catch (error) {
     loading.classList.remove("is-hidden");
@@ -3495,6 +4100,44 @@ document.querySelector("#person-search").addEventListener("input", (event) => {
   if (query) requestAnimationFrame(scrollToSearchMatch);
 });
 const scheduleTable = document.querySelector("#schedule-table");
+const tableScroll = document.querySelector("#table-view .table-scroll");
+document.querySelectorAll("[data-table-campus]").forEach((button) => {
+  button.addEventListener("click", () => {
+    tableCampus = button.dataset.tableCampus;
+    extraTableColumnsExpanded = false;
+    tableMoveSource = null;
+    scheduleTable.dataset.campus = tableCampus;
+    tableScroll.scrollLeft = 0;
+    document.querySelectorAll("[data-table-campus]").forEach((item) => {
+      item.setAttribute("aria-pressed", String(item.dataset.tableCampus === tableCampus));
+    });
+    renderTable();
+  });
+});
+scheduleTable.addEventListener("click", (event) => {
+  const title = event.target.closest(".campus-title.west-title, .campus-title.east-title");
+  const columnHead = title ? null : event.target.closest("th.west-head, th.east-head");
+  const target = title ? title.closest("[data-schedule-pane]") : columnHead;
+  if (!target || !tableScroll) return;
+  const frozenWidth = scheduleTable.querySelector('[data-schedule-pane="dates"]').offsetWidth;
+  const visibleWidth = Math.max(0, tableScroll.clientWidth - frozenWidth);
+  const targetRect = target.getBoundingClientRect();
+  const scrollRect = tableScroll.getBoundingClientRect();
+  const maxLeft = Math.max(0, tableScroll.scrollWidth - tableScroll.clientWidth);
+  const centeredLeft = tableScroll.scrollLeft + (targetRect.left - scrollRect.left) - frozenWidth - (visibleWidth - targetRect.width) / 2;
+  const nextLeft = Math.min(maxLeft, Math.max(0, centeredLeft));
+  if (typeof tableScroll.scrollTo === "function") {
+    tableScroll.scrollTo({ left: nextLeft, behavior: "smooth" });
+  } else {
+    tableScroll.scrollLeft = nextLeft;
+  }
+});
+scheduleTable.addEventListener("click", (event) => {
+  if (!event.target.closest(".extra-columns-toggle, .extra-toggle-cell, .extra-toggle-head")) return;
+  extraTableColumnsExpanded = !extraTableColumnsExpanded;
+  tableMoveSource = null;
+  renderTable();
+});
 scheduleTable.addEventListener("dragstart", (event) => {
   if (!canEdit) {
     event.preventDefault();
@@ -3509,24 +4152,31 @@ scheduleTable.addEventListener("dragstart", (event) => {
   requestAnimationFrame(() => updateDropHighlights());
 });
 scheduleTable.addEventListener("dragover", (event) => {
+  if (!tableMoveSource) return;
   const chip = event.target.closest(".person-chip");
   if (canReorderWithinCell(tableMoveSource, chip)) {
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
+    updateDropHighlights();
     updateReorderHighlight(chip, placeAfterChip(chip, event.clientX));
     return;
   }
   updateReorderHighlight();
   const cell = event.target.closest("td[data-date]");
-  if (!cell || !canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column)) return;
+  if (!cell) {
+    updateDropHighlights();
+    return;
+  }
+  updateDropHighlights(cell);
+  if (!canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column)) return;
   event.preventDefault();
   event.dataTransfer.dropEffect = "move";
-  updateDropHighlights(cell);
 });
 scheduleTable.addEventListener("dragleave", (event) => {
-  if (!event.target.closest("td[data-date]")) return;
-  updateReorderHighlight();
-  updateDropHighlights();
+  if (!event.relatedTarget || !scheduleTable.contains(event.relatedTarget)) {
+    updateReorderHighlight();
+    updateDropHighlights();
+  }
 });
 scheduleTable.addEventListener("drop", (event) => {
   tableDragActive = false;
@@ -3564,9 +4214,7 @@ scheduleTable.addEventListener("click", (event) => {
       && tableMoveSource.columnId === nextSource.columnId
       ? null
       : nextSource;
-    tableStatus = tableMoveSource
-      ? `已选择${tableMoveSource.person}，蓝框处可移动；橙框也可移动，但当天已有其他班次；在本格内拖到其他姓名可调整顺序`
-      : "拖动姓名换班";
+    tableStatus = "";
     updateDropHighlights();
     updateTableStatus();
     return;
@@ -3639,6 +4287,55 @@ async function openRecycleBin() {
   if (!overlay.hidden) renderRecycleList(items || []);
 }
 
+document.querySelector("#rename-version-button").addEventListener("click", async () => {
+  const button = document.querySelector("#rename-version-button");
+  if (globalThis.ScheduleApi?.currentAccount?.() !== "admin" || !currentVersion?.id) {
+    tableStatus = "请先使用 admin 账号登录";
+    renderTable();
+    return;
+  }
+  const entered = await window.ScheduleDialog.ask({
+    title: "修改版本名称",
+    value: currentVersion.label || "",
+    accept: "保存",
+  });
+  if (entered === null) return;
+  const label = entered.trim();
+  if (!label || label.length > 60 || /[\u0000-\u001f\u007f]/.test(label)) {
+    tableStatus = "版本名称需为 1 至 60 个字符";
+    renderTable();
+    return;
+  }
+  if (label === currentVersion.label) return;
+  const originalText = button.textContent;
+  button.disabled = true;
+  button.textContent = "保存中…";
+  try {
+    const result = await ScheduleApi.renameVersion(currentVersion.id, label);
+    const updated = result?.version;
+    const nextLabel = updated?.label || label;
+    currentVersion.label = nextLabel;
+    if (updated?.revision !== undefined) currentVersion.revision = Number(updated.revision);
+    if (currentVersion.payload) currentVersion.payload.label = nextLabel;
+    const item = versions.find((entry) => entry.id === currentVersion.id);
+    if (item) {
+      item.label = nextLabel;
+      if (updated?.revision !== undefined) item.revision = Number(updated.revision);
+      if (item.payload) item.payload.label = nextLabel;
+    }
+    renderVersionOptions(currentVersion.id);
+    if (updated?.revision !== undefined) rememberCollabBase(Number(updated.revision), syncedAnnotationAt);
+    tableStatus = `已重命名为「${nextLabel}」`;
+    renderTable();
+  } catch (error) {
+    tableStatus = error.message || "修改版本名称失败";
+    renderTable();
+  } finally {
+    button.disabled = false;
+    button.textContent = originalText;
+  }
+});
+
 document.querySelector("#delete-version-button").addEventListener("click", async (event) => {
   event.stopPropagation();
   const button = event.currentTarget;
@@ -3661,7 +4358,7 @@ document.querySelector("#delete-version-button").addEventListener("click", async
       { id: removedId, label },
       ...(trashedVersionsCache || []).filter((item) => item.id !== removedId),
     ];
-    versions = await fetchCloudVersions();
+    versions = mergeCloudVersions(await fetchCloudVersions());
     const fallback = nearestPeriodVersion(currentPeriodKey);
     renderVersionOptions(fallback?.id || "");
     if (fallback) await loadVersion(fallback.id);
@@ -3732,7 +4429,7 @@ document.querySelector("#recycle-list").addEventListener("click", async (event) 
     const restored = await ScheduleApi.restoreVersion(button.dataset.restore);
     trashedVersionsCache = (trashedVersionsCache || []).filter((item) => item.id !== button.dataset.restore);
     document.querySelector("#recycle-overlay").hidden = true;
-    versions = await fetchCloudVersions();
+    versions = mergeCloudVersions(await fetchCloudVersions());
     const id = restored.version?.id;
     renderVersionOptions(id || versions[0]?.id || "");
     if (id) await loadVersion(id);
@@ -3751,23 +4448,30 @@ window.addEventListener("schedule-access-paired", (event) => {
 document.querySelector("#previous-period-button").addEventListener("click", () => switchPeriod(-1));
 document.querySelector("#next-period-button").addEventListener("click", () => switchPeriod(1));
 document.querySelector("#version-select").addEventListener("change", async (event) => {
+  const versionId = event.target.value;
   const deleteButton = document.querySelector("#delete-version-button");
   deleteButton.classList.remove("is-confirming");
   deleteButton.textContent = "删除此版本";
   try {
-    await loadVersion(event.target.value);
+    await loadVersion(versionId);
   } catch (error) {
     document.querySelector("#loading-screen").textContent = error.message;
   }
 });
-document.querySelector("#shift-label-toggle").addEventListener("click", (event) => {
-  showShiftLabels = !showShiftLabels;
-  event.currentTarget.setAttribute("aria-pressed", String(showShiftLabels));
-  event.currentTarget.textContent = showShiftLabels ? "隐藏标签" : "显示标签";
-  renderHeatmap();
+document.querySelectorAll("[data-heatmap-campus]").forEach((button) => {
+  button.addEventListener("click", () => setHeatmapCampus(button.dataset.heatmapCampus));
 });
 document.querySelectorAll("[data-swap-mode]").forEach((button) => {
   button.addEventListener("click", () => setHeatmapSwapMode(button.dataset.swapMode));
+});
+document.addEventListener("click", (event) => {
+  if (!heatmapSwapSource) return;
+  const heatmapEl = document.querySelector("#heatmap");
+  const target = event.target instanceof Element ? event.target : null;
+  const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+  if (heatmapEl && (path.includes(heatmapEl) || (target && heatmapEl.contains(target)))) return;
+  if (Date.now() - lastHeatmapPointClickAt < 80) return;
+  clearHeatmapSwapSelection();
 });
 document.querySelector("#annotation-buttons").addEventListener("click", (event) => {
   if (!canEdit) return;
@@ -3787,26 +4491,213 @@ window.addEventListener("resize", () => {
     if (!document.querySelector("#heatmap-view").classList.contains("is-hidden")) renderHeatmap();
   }, 120);
 });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentVersion?.cloud) syncLiveCollab();
+});
 document.querySelector("#undo-button").addEventListener("click", undoScheduleEdit);
 document.querySelector("#redo-button").addEventListener("click", redoScheduleEdit);
 window.addEventListener("keydown", (event) => {
   const meta = event.metaKey || event.ctrlKey;
-  const key = event.key.toLowerCase();
-  if (meta && !event.altKey && key === "k") {
+  const key = String(event.key || "").toLowerCase();
+  const code = event.code || "";
+  if (meta && !event.altKey && (key === "k" || code === "KeyK")) {
     event.preventDefault();
     const input = document.querySelector("#person-search");
     input.focus();
     input.select();
     return;
   }
-  const typing = event.target.closest("input, textarea, select, [contenteditable='true']");
+  const target = event.target instanceof Element ? event.target : null;
+  const typing = target?.closest("input:not([type='button']):not([type='submit']):not([type='checkbox']):not([type='radio']), textarea, [contenteditable='true']");
   if (typing) return;
+  if (document.querySelector("dialog[open], .rules-overlay:not([hidden]), .schedule-auth-overlay")) return;
+  if (key === "escape" && heatmapSwapSource) {
+    clearHeatmapSwapSelection();
+    return;
+  }
   if (!meta || event.altKey) return;
-  const undo = key === "z" && !event.shiftKey;
-  const redo = (key === "z" && event.shiftKey) || key === "y";
+  const isZ = key === "z" || code === "KeyZ";
+  const isY = key === "y" || code === "KeyY";
+  const undo = isZ && !event.shiftKey;
+  const redo = (isZ && event.shiftKey) || (isY && !event.shiftKey);
   if (!undo && !redo) return;
   event.preventDefault();
-  if (undo) undoScheduleEdit();
-  else redoScheduleEdit();
-});
+  const button = document.querySelector(undo ? "#undo-button" : "#redo-button");
+  if (button && !button.disabled) button.click();
+}, true);
+
+function initOuterScrollbars() {
+  if (typeof document.createElement !== "function" || typeof window.addEventListener !== "function") return;
+  const scrollContainers = document.querySelectorAll(".table-scroll, .heatmap-scroll, .weekend-stats-scroll, .room-chart-scroll, .campus-chart-scroll");
+  const syncAll = [];
+
+  const attachNativeScrollTint = (target, classTarget = target) => {
+    if (!target || typeof target.addEventListener !== "function") return;
+    let timer = 0;
+    target.addEventListener("scroll", () => {
+      classTarget.classList?.add("is-scrolling");
+      clearTimeout(timer);
+      timer = setTimeout(() => classTarget.classList?.remove("is-scrolling"), 700);
+    }, { passive: true });
+  };
+  if (document.documentElement) attachNativeScrollTint(window, document.documentElement);
+  document.querySelectorAll(".comment-list, .rules-content, .rules-tabs, #recycle-list").forEach((el) => attachNativeScrollTint(el));
+
+  scrollContainers.forEach((scrollEl) => {
+    const panel = scrollEl.closest?.(".panel");
+    if (!panel || panel.dataset.outerScrollbarBound) return;
+    panel.dataset.outerScrollbarBound = "1";
+
+    const vTrack = document.createElement("div");
+    vTrack.className = "outer-scrollbar is-vertical";
+    vTrack.setAttribute("aria-hidden", "true");
+    vTrack.hidden = true;
+    const vThumb = document.createElement("div");
+    vThumb.className = "outer-scrollbar-thumb";
+    vTrack.append(vThumb);
+
+    const hTrack = document.createElement("div");
+    hTrack.className = "outer-scrollbar is-horizontal";
+    hTrack.setAttribute("aria-hidden", "true");
+    hTrack.hidden = true;
+    const hThumb = document.createElement("div");
+    hThumb.className = "outer-scrollbar-thumb";
+    hTrack.append(hThumb);
+
+    panel.append(vTrack, hTrack);
+
+    let rafId = 0;
+    let lastTop = scrollEl.scrollTop;
+    let lastLeft = scrollEl.scrollLeft;
+    let vScrollTimer = 0;
+    let hScrollTimer = 0;
+
+    const sync = () => {
+      rafId = 0;
+      const clientH = scrollEl.clientHeight;
+      const scrollH = scrollEl.scrollHeight;
+      const maxY = scrollH - clientH;
+      if (maxY > 1 && clientH > 0) {
+        vTrack.hidden = false;
+        vTrack.style.top = `${scrollEl.offsetTop}px`;
+        vTrack.style.height = `${clientH}px`;
+        const pad = 4;
+        const availH = Math.max(24, clientH - pad);
+        const thumbH = Math.max(24, Math.min(availH, Math.round((clientH / scrollH) * availH)));
+        const top = 2 + Math.round((scrollEl.scrollTop / maxY) * Math.max(0, availH - thumbH));
+        vThumb.style.height = `${thumbH}px`;
+        vThumb.style.top = `${top}px`;
+      } else {
+        vTrack.hidden = true;
+      }
+
+      const clientW = scrollEl.clientWidth;
+      const scrollW = scrollEl.scrollWidth;
+      const maxX = scrollW - clientW;
+      if (maxX > 1 && clientW > 0) {
+        hTrack.hidden = false;
+        hTrack.style.left = `${scrollEl.offsetLeft}px`;
+        hTrack.style.width = `${clientW}px`;
+        const pad = 4;
+        const availW = Math.max(28, clientW - pad);
+        const thumbW = Math.max(28, Math.min(availW, Math.round((clientW / scrollW) * availW)));
+        const left = 2 + Math.round((scrollEl.scrollLeft / maxX) * Math.max(0, availW - thumbW));
+        hThumb.style.width = `${thumbW}px`;
+        hThumb.style.left = `${left}px`;
+      } else {
+        hTrack.hidden = true;
+      }
+    };
+
+    const scheduleSync = () => {
+      if (rafId) return;
+      rafId = typeof window.requestAnimationFrame === "function"
+        ? window.requestAnimationFrame(sync)
+        : setTimeout(sync, 16);
+    };
+    syncAll.push(scheduleSync);
+
+    scrollEl.addEventListener("scroll", () => {
+      const top = scrollEl.scrollTop;
+      const left = scrollEl.scrollLeft;
+      if (top !== lastTop) {
+        lastTop = top;
+        vTrack.classList.add("is-scrolling");
+        clearTimeout(vScrollTimer);
+        vScrollTimer = setTimeout(() => vTrack.classList.remove("is-scrolling"), 700);
+      }
+      if (left !== lastLeft) {
+        lastLeft = left;
+        hTrack.classList.add("is-scrolling");
+        clearTimeout(hScrollTimer);
+        hScrollTimer = setTimeout(() => hTrack.classList.remove("is-scrolling"), 700);
+      }
+      scheduleSync();
+    }, { passive: true });
+
+    const bindDrag = (track, thumb, vertical) => {
+      thumb.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        thumb.setPointerCapture?.(event.pointerId);
+        track.classList.add("is-dragging");
+        const startCoord = vertical ? event.clientY : event.clientX;
+        const startScroll = vertical ? scrollEl.scrollTop : scrollEl.scrollLeft;
+        const trackLen = Math.max(1, (vertical ? track.clientHeight : track.clientWidth) - 4);
+        const thumbLen = vertical ? thumb.offsetHeight : thumb.offsetWidth;
+        const travel = Math.max(1, trackLen - thumbLen);
+        const maxScroll = vertical
+          ? Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight)
+          : Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+
+        const onMove = (moveEvent) => {
+          const delta = (vertical ? moveEvent.clientY : moveEvent.clientX) - startCoord;
+          const next = Math.max(0, Math.min(maxScroll, startScroll + (delta / travel) * maxScroll));
+          if (vertical) scrollEl.scrollTop = next;
+          else scrollEl.scrollLeft = next;
+        };
+        const onUp = (upEvent) => {
+          track.classList.remove("is-dragging");
+          thumb.releasePointerCapture?.(upEvent.pointerId);
+          window.removeEventListener("pointermove", onMove);
+          window.removeEventListener("pointerup", onUp);
+          window.removeEventListener("pointercancel", onUp);
+        };
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
+      });
+
+      track.addEventListener("pointerdown", (event) => {
+        if (event.target === thumb) return;
+        event.preventDefault();
+        const rect = track.getBoundingClientRect();
+        const thumbLen = vertical ? thumb.offsetHeight : thumb.offsetWidth;
+        const trackLen = Math.max(1, (vertical ? rect.height : rect.width) - 4);
+        const travel = Math.max(1, trackLen - thumbLen);
+        const clickPos = (vertical ? event.clientY - rect.top : event.clientX - rect.left) - 2 - thumbLen / 2;
+        const ratio = Math.max(0, Math.min(1, clickPos / travel));
+        if (vertical) scrollEl.scrollTop = ratio * Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+        else scrollEl.scrollLeft = ratio * Math.max(0, scrollEl.scrollWidth - scrollEl.clientWidth);
+      });
+    };
+
+    bindDrag(vTrack, vThumb, true);
+    bindDrag(hTrack, hThumb, false);
+
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(scheduleSync);
+      ro.observe(scrollEl);
+      if (scrollEl.firstElementChild) ro.observe(scrollEl.firstElementChild);
+    }
+    if (typeof MutationObserver === "function") {
+      const mo = new MutationObserver(scheduleSync);
+      mo.observe(scrollEl, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden", "data-campus"] });
+    }
+    scheduleSync();
+  });
+
+  window.addEventListener("resize", () => syncAll.forEach((fn) => fn()));
+}
+initOuterScrollbars();
 init();

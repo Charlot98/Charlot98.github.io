@@ -24,6 +24,7 @@
   const drawer = document.createElement('aside');
   drawer.className = 'comment-drawer';
   drawer.setAttribute('aria-label', '留言板');
+  drawer.setAttribute('role', 'dialog');
   drawer.hidden = true;
   drawer.innerHTML = `
     <header class="comment-drawer-header">
@@ -70,7 +71,7 @@
 
   async function moderateComment(comment, nextStatus, buttons) {
     if (api.currentAccount() !== 'admin') return;
-    if (!nextStatus && !window.confirm('确定删除这条留言？')) return;
+    if (!nextStatus && !await window.ScheduleDialog.ask({ title: '确定删除这条留言？', accept: '删除', danger: true })) return;
     buttons.forEach(button => { button.disabled = true; });
     try {
       const result = nextStatus
@@ -101,22 +102,35 @@
       const time = document.createElement('time');
       time.dateTime = comment.createdAt || '';
       time.textContent = formatTime(comment.createdAt);
-      const state = document.createElement('span');
-      state.className = 'comment-state';
-      state.textContent = comment.status === 'resolved' ? '已修改' : '待修改';
-      meta.append(author, time, state);
+      meta.append(author, time);
+      const currentStatus = comment.status === 'resolved' ? 'resolved' : 'open';
       if (api.currentAccount() === 'admin') {
-        const next = comment.status === 'resolved' ? 'open' : 'resolved';
-        const change = document.createElement('button');
+        const states = document.createElement('div');
+        states.className = 'comment-status-switch';
+        states.setAttribute('role', 'group');
+        states.setAttribute('aria-label', '留言修改状态');
+        const choices = [['open', '待修改'], ['resolved', '已修改']].map(([value, label]) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.textContent = label;
+          button.setAttribute('aria-pressed', String(value === currentStatus));
+          button.addEventListener('click', () => {
+            if (value !== currentStatus) moderateComment(comment, value, [...choices, remove]);
+          });
+          return button;
+        });
         const remove = document.createElement('button');
-        change.type = remove.type = 'button';
-        change.className = remove.className = 'secondary-button';
-        change.textContent = next === 'resolved' ? '标为已修改' : '标为待修改';
+        remove.type = 'button';
+        remove.className = 'secondary-button';
         remove.textContent = '删除';
-        const buttons = [change, remove];
-        change.addEventListener('click', () => moderateComment(comment, next, buttons));
-        remove.addEventListener('click', () => moderateComment(comment, null, buttons));
-        meta.append(...buttons);
+        remove.addEventListener('click', () => moderateComment(comment, null, [...choices, remove]));
+        states.append(...choices);
+        meta.append(states, remove);
+      } else {
+        const state = document.createElement('span');
+        state.className = 'comment-state';
+        state.textContent = currentStatus === 'resolved' ? '已修改' : '待修改';
+        meta.appendChild(state);
       }
       const body = document.createElement('p');
       body.className = 'comment-body';
@@ -155,6 +169,7 @@
     toggle.setAttribute('aria-expanded', String(open));
     toggle.classList.toggle('is-open', open);
     if (open) textarea.focus();
+    else toggle.focus();
   }
 
   toggle.addEventListener('click', async () => {
@@ -174,7 +189,7 @@
 
   drawer.querySelector('.comment-close').addEventListener('click', () => setOpen(false));
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !drawer.hidden && !document.body.classList.contains('schedule-auth-open')) {
+    if (event.key === 'Escape' && !drawer.hidden && !document.querySelector('.schedule-modal[open]') && !document.body.classList.contains('schedule-auth-open')) {
       setOpen(false);
     }
   });
@@ -203,8 +218,7 @@
     }
   });
 
-  window.addEventListener('schedule-access-paired', () => loadComments());
+  window.addEventListener('schedule-table-ready', () => loadComments(), { once: true });
 
   document.body.append(toggle, drawer);
-  loadComments();
 })();

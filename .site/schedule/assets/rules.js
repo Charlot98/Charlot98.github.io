@@ -207,8 +207,8 @@
     return editing && Boolean(doc) && editor.value !== doc.content;
   }
 
-  function confirmDiscard() {
-    return !isDirty() || window.confirm('当前修改尚未保存，确定放弃吗？');
+  async function confirmDiscard() {
+    return !isDirty() || await window.ScheduleDialog.ask({ title: '放弃未保存的规则修改？', accept: '放弃', danger: true });
   }
 
   function render() {
@@ -239,9 +239,9 @@
     content.innerHTML = renderMarkdown(editing ? editor.value : doc.content);
   }
 
-  function selectDoc(slug) {
+  async function selectDoc(slug) {
     if (slug === activeSlug || !docs.some((doc) => doc.slug === slug)) return;
-    if (!confirmDiscard()) return;
+    if (!await confirmDiscard()) return;
     editing = false;
     activeSlug = slug;
     status.textContent = '';
@@ -268,8 +268,8 @@
     document.body.classList.toggle('rules-open', open);
   }
 
-  function close() {
-    if (!confirmDiscard()) return;
+  async function close() {
+    if (!await confirmDiscard()) return;
     editing = false;
     setOpen(false);
   }
@@ -324,8 +324,8 @@
     render();
     editor.focus();
   });
-  cancelButton.addEventListener('click', () => {
-    if (!confirmDiscard()) return;
+  cancelButton.addEventListener('click', async () => {
+    if (!await confirmDiscard()) return;
     editing = false;
     status.textContent = '';
     render();
@@ -361,7 +361,7 @@
     if (event.target === overlay) close();
   });
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && !overlay.hidden && !document.body.classList.contains('schedule-auth-open')) close();
+    if (event.key === 'Escape' && !overlay.hidden && !document.querySelector('.schedule-modal[open]') && !document.body.classList.contains('schedule-auth-open')) close();
   });
   window.addEventListener('beforeunload', (event) => {
     if (isDirty()) event.preventDefault();

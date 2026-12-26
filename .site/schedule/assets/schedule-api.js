@@ -345,6 +345,15 @@
     return readJson(response, '读取回收站失败');
   }
 
+  async function renameVersion(id, label) {
+    const response = await apiFetch(`versions/${encodeURIComponent(id)}/rename`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ label }),
+    });
+    return readJson(response, '修改版本名称失败');
+  }
+
   async function trashVersion(id) {
     const response = await apiFetch(`versions/${encodeURIComponent(id)}/trash`, { method: 'POST' });
     return readJson(response, '删除版本失败');
@@ -417,6 +426,7 @@
     getAnnotations,
     saveAnnotations,
     listTrashedVersions,
+    renameVersion,
     trashVersion,
     restoreVersion,
     purgeVersion,
