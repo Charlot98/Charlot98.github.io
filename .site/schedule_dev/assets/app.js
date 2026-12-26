@@ -177,7 +177,7 @@ const assistantDailyCaps = {
   "us-coordination-east": 1,
 };
 const dailyCaps2027 = {
-  "ct-scan": 2, "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
+  "ct-scan": 4, "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
   "us-room-1": 3, "us-room-3": 3,
 };
 

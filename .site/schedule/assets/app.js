@@ -177,7 +177,7 @@ const assistantDailyCaps = {
   "us-coordination-east": 1,
 };
 const dailyCaps2027 = {
-  "ct-scan": 2, "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
+  "ct-scan": 4, "xray-shooting": 2, "xray-shooting-east": 1, "ct-scan-east": 1, "us-coordination-east": 2,
   "us-room-1": 3, "us-room-3": 3,
 };
 
@@ -1551,6 +1551,7 @@ function canReceiveSwapDay(person, dateKey, incomingWhite, outgoingWhite) {
 
 function canReceiveNight(person, dateKey, incomingNight, outgoingNight) {
   if (closureLabel(dateKey)) return false;
+  if (isRules2027Period() && groupByPerson.get(person) !== "高级医师") return false;
   const { content } = parsePreference(preferences[`${person}::${dateKey}`]);
   const hasMatchingWhite = whiteShiftIdsFor(person, dateKey).some((shiftId) => (
     incomingNight === "outpatient-night"
@@ -1932,12 +1933,12 @@ function alignHeatmapDateLabels(chart, axis) {
 function getQuotaWeekIssues(currentDates) {
   const issues = new Map();
   const is2027 = isRules2027Period();
-  // 2027年起：高级医师每周4白，其余5白；名单中的表外白班（如住院部）不显示在总表，需扣除。
+  // 2027年起：高级医师每周4白2夜，其余5白、不排夜班；名单中的表外白班（如住院部）不显示在总表，需扣除。
   const hiddenWhite = latestRoster?.hiddenWeeklyWhite || {};
   const quotas = is2027
     ? Object.fromEntries(people.map(person => [person, {
       white: (groupByPerson.get(person) === "高级医师" ? 4 : 5) - (Number(hiddenWhite[person]) || 0),
-      night: weeklyQuotas[person]?.night,
+      night: groupByPerson.get(person) === "高级医师" ? 2 : 0,
     }]))
     : weeklyQuotas;
   for (let start = 0; start < currentDates.length; start += 7) {
@@ -1955,30 +1956,33 @@ function getQuotaWeekIssues(currentDates) {
       let white = 0;
       let worked = 0;
       let available = 0;
+      // 本周有年假、普休或不夜时，夜班少于配额不提示。
+      let nightLimited = false;
       weekDates.forEach((dateKey) => {
         const shifts = whiteShiftIdsFor(person, dateKey);
         if (nightShiftIdsFor(person, dateKey).length) {
           night += 1;
           if (!shifts.length) nightOnly.push(dateKey);
         }
+        const mark = parsePreference(preferences[`${person}::${dateKey}`]).content;
+        const request = versionRequest(person, dateKey);
         const hasWork = shifts.some((shift) => shift !== "annual-leave");
-        const onLeave = shifts.includes("annual-leave")
-          || parsePreference(preferences[`${person}::${dateKey}`]).content === "annual-leave"
-          || versionRequest(person, dateKey) === "annual-leave";
-        const rested = parsePreference(preferences[`${person}::${dateKey}`]).content === "rest"
-          || versionRequest(person, dateKey) === "rest"
-          || Boolean(schedule[dateKey]?.rest?.includes(person));
+        const onLeave = shifts.includes("annual-leave") || mark === "annual-leave" || request === "annual-leave";
+        const rested = mark === "rest" || request === "rest" || Boolean(schedule[dateKey]?.rest?.includes(person));
+        if (onLeave || rested || mark === "no-night" || request === "no-night") nightLimited = true;
         if (hasWork) worked += 1;
         if (hasWork || onLeave) white += 1;
         if (!rested || hasWork || onLeave) available += 1;
       });
       const restLimited = spansClosure || (white < quota.white && white >= available);
       const texts = [];
-      const nightMismatch = nightQuota !== null && (restLimited ? night > nightQuota : night !== nightQuota);
+      const nightMismatch = nightQuota !== null && nightQuota > 0
+        && (night > nightQuota || (night < nightQuota && !restLimited && !nightLimited));
       if (worked > quota.white || (white < quota.white && !restLimited) || nightMismatch) {
-        texts.push(nightQuota === null ? `本周${white}白，配额${quota.white}白`
+        texts.push(nightQuota === null || nightQuota === 0 ? `本周${white}白，配额${quota.white}白`
           : `本周${white}白${night}夜，配额${quota.white}白${nightQuota}夜`);
       }
+      if (nightQuota === 0 && night > 0) texts.push(`副高以下不排夜班（本周${night}夜）`);
       nightOnly.forEach(dateKey => texts.push(`${dateLabel(dateKey).day}夜班当天无白班`));
       if (texts.length) weekDates.forEach((dateKey) => issues.set(`${person}::${dateKey}`, texts.join("；")));
     });
