@@ -1881,6 +1881,8 @@ function getQuotaWeekIssues(currentDates) {
   for (let start = 0; start < currentDates.length; start += 7) {
     const weekDates = currentDates.slice(start, start + 7).filter((dateKey) => !closureLabel(dateKey));
     if (!weekDates.length) continue;
+    // 跨停排周按实统计，只提示超出，不要求凑足配额。
+    const spansClosure = weekDates.length < currentDates.slice(start, start + 7).length;
     Object.entries(quotas).forEach(([person, fullQuota]) => {
       if (!people.includes(person) || (!is2027 && quotaExceptionKeys.has(`${person}::${weekDates[0]}`))) return;
       const quota = { white: Math.min(fullQuota.white, Math.ceil(fullQuota.white * weekDates.length / 7)) };
@@ -1901,7 +1903,7 @@ function getQuotaWeekIssues(currentDates) {
         if (hasWork || onLeave) white += 1;
         if (!rested || hasWork || onLeave) available += 1;
       });
-      const restLimited = white < quota.white && white >= available;
+      const restLimited = spansClosure || (white < quota.white && white >= available);
       const texts = [];
       if (worked > quota.white || (white < quota.white && !restLimited)) {
         texts.push(`本周${white}白，配额${quota.white}白`);
