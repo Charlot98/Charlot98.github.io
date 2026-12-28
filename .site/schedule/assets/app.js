@@ -73,6 +73,8 @@ let residents = new Set();
 let assistants = new Set();
 /** 夜班展示/落库顺序：高年级A→B→中年级→三年级→二年级→一年级→高级助理→中级助理→新人助理 */
 let nightOrderRankByPerson = new Map();
+/** 表格与导出的显示顺序：按级别从高到低。 */
+let levelRankByPerson = new Map();
 /** 助理热力图标签对应总表列，依据助理待排班人员名单。 */
 let assistantManualColumns = {};
 let xrayTeachingFirstYear = new Set();
@@ -98,6 +100,7 @@ function applyRoster(roster, periodKey = "") {
   nightOrderRankByPerson = new Map((roster.nightOrderTiers || []).flatMap((names, tierIndex) => (
     names.map((name, nameIndex) => [name, tierIndex * 100 + nameIndex])
   )));
+  levelRankByPerson = buildLevelRanks(groups, nightOrderRankByPerson);
   assistantManualColumns = roster.assistantManualColumns || {};
   xrayTeachingFirstYear = new Set(roster.xrayTeachingFirstYear || []);
   fixedAnnotationRules = Array.isArray(roster.formalFixedAnnotations) ? roster.formalFixedAnnotations : [];
@@ -260,6 +263,20 @@ function overCapacityColumns(dateKey) {
   return columns;
 }
 
+// 未列入级别表的人员（如新入职）排在同组已列人员之后；整组都未列入时排在最后。
+function buildLevelRanks(groupList, tierRanks) {
+  return new Map(groupList.flatMap(([, names], groupIndex) => {
+    const known = names.filter((name) => tierRanks.has(name)).map((name) => tierRanks.get(name));
+    const base = known.length ? Math.max(...known) : 9000 + groupIndex;
+    return names.map((name, index) => [name, tierRanks.get(name) ?? base + (index + 1) / 1000]);
+  }));
+}
+
+function sortByLevel(names) {
+  const rank = (name) => levelRankByPerson.get(name) ?? Infinity;
+  return [...names].sort((left, right) => (rank(left) === rank(right) ? 0 : rank(left) - rank(right)));
+}
+
 function sortNightRoster(names) {
   return names
     .map((name, index) => ({ name, index }))
@@ -382,7 +399,6 @@ let tableDragActive = false;
 let dropHighlightSource = null;
 let dropHighlightCells = [];
 let activeDropCell = null;
-let reorderHighlightChip = null;
 let tableChartRefreshPending = false;
 let tableStatus = "";
 let heatmapSwapSource = null;
@@ -554,7 +570,6 @@ function renderTable(dateKeys = null) {
   dropHighlightSource = null;
   dropHighlightCells = [];
   activeDropCell = null;
-  reorderHighlightChip = null;
   const table = document.querySelector("#schedule-table");
   const dates = Object.keys(schedule).sort();
   const panes = [...table.querySelectorAll("[data-schedule-pane]")].map((pane) => {
@@ -567,8 +582,8 @@ function renderTable(dateKeys = null) {
   const changedDates = new Set(dateKeys || []);
   if (partial) {
     table.classList.toggle("is-move-active", Boolean(tableMoveSource));
-    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-reorder-before, .is-reorder-after, .is-row-unmovable').forEach(node => {
-      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-reorder-before', 'is-reorder-after', 'is-row-unmovable');
+    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-row-unmovable').forEach(node => {
+      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-row-unmovable');
     });
   } else {
     table.classList?.toggle("is-move-active", Boolean(tableMoveSource));
@@ -623,7 +638,7 @@ function renderTable(dateKeys = null) {
         const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
         const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
         const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
-        const names = hasDepartmentNight([id]) ? sortNightRoster(rawNames) : rawNames;
+        const names = sortByLevel(rawNames);
         const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
         const nightLike = isNightColumn(id);
         const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
@@ -758,57 +773,6 @@ function moveAssignment(source, targetDateKey, targetColumnId) {
   commitUndo(undoSnapshot);
   queueAnnotationSave();
   queueSilentScheduleSave("排班已调整，正在自动同步…");
-}
-
-function canReorderWithinCell(source, chip) {
-  // 夜班顺序固定按年级层级，不允许同格内自由拖拽改序
-  return Boolean(source
-    && !hasDepartmentNight([source.columnId])
-    && chip
-    && chip.dataset.date === source.dateKey
-    && chip.dataset.column === source.columnId
-    && chip.dataset.person !== source.person);
-}
-
-function placeAfterChip(chip, clientX) {
-  const rect = chip.getBoundingClientRect();
-  return clientX > rect.left + rect.width / 2;
-}
-
-function updateReorderHighlight(chip = null, placeAfter = false) {
-  if (reorderHighlightChip && reorderHighlightChip !== chip) {
-    reorderHighlightChip.classList.remove("is-reorder-before", "is-reorder-after");
-  }
-  if (chip) {
-    chip.classList.toggle("is-reorder-before", !placeAfter);
-    chip.classList.toggle("is-reorder-after", placeAfter);
-  }
-  reorderHighlightChip = chip;
-}
-
-function reorderAssignment(source, targetPerson, placeAfter) {
-  const names = schedule[source.dateKey]?.[source.columnId];
-  if (!names || !names.includes(source.person)) return;
-  const rest = names.filter((person) => person !== source.person);
-  const anchor = rest.indexOf(targetPerson);
-  if (anchor < 0) return;
-  const next = [...rest];
-  next.splice(placeAfter ? anchor + 1 : anchor, 0, source.person);
-  const columnLabel = columns.find(([id]) => id === source.columnId)?.[1] || source.columnId;
-  let changed = false;
-  if (next.join("\u0000") !== names.join("\u0000")) {
-    const undoSnapshot = captureScheduleSnapshot();
-    schedule[source.dateKey][source.columnId] = next;
-    tableStatus = `${dateLabel(source.dateKey).day}${columnLabel}已调整${source.person}的顺序`;
-    changed = true;
-    commitUndo(undoSnapshot);
-  } else {
-    tableStatus = `${source.person}顺序未变化`;
-  }
-  tableMoveSource = null;
-  renderTable([source.dateKey]);
-  if (changed && ultrasoundSupervisionEnabled && source.columnId.startsWith("us-room-")) queueTableChartRefresh();
-  if (changed) queueSilentScheduleSave("顺序已调整，正在自动同步…");
 }
 
 function occupiedDropDates(source) {
@@ -2519,11 +2483,11 @@ async function exportExcel() {
     dates.forEach((dateKey, index) => {
       const { day, weekday, date } = dateLabel(dateKey);
       const row = totalSheet.addRow([`${day} ${weekday}`, ...exportColumns.map(([id]) => {
-        const names = id === coordinationColumnId ? coordinationEntries(schedule[dateKey]).map(({ name }) => name) : (schedule[dateKey][id] || []);
+        const names = sortByLevel(id === coordinationColumnId ? coordinationEntries(schedule[dateKey]).map(({ name }) => name) : (schedule[dateKey][id] || []));
         if (ultrasoundSupervisionEnabled && id.startsWith("us-room-")) {
           return roomRosterEntries(schedule[dateKey], id, names).map(reportRosterEntryText).join("、");
         }
-        return (hasDepartmentNight([id]) ? sortNightRoster(names) : names).map((name) => displayReportName(name, id)).join("、");
+        return names.map((name) => displayReportName(name, id)).join("、");
       })]);
       row.eachCell((cell, columnNumber) => {
         const text = String(cell.value ?? "").trim();
@@ -4623,15 +4587,6 @@ scheduleTable.addEventListener("dragstart", (event) => {
 });
 scheduleTable.addEventListener("dragover", (event) => {
   if (!tableMoveSource) return;
-  const chip = event.target.closest(".person-chip");
-  if (canReorderWithinCell(tableMoveSource, chip)) {
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    updateDropHighlights();
-    updateReorderHighlight(chip, placeAfterChip(chip, event.clientX));
-    return;
-  }
-  updateReorderHighlight();
   const cell = event.target.closest("td[data-date]");
   if (!cell) {
     updateDropHighlights();
@@ -4644,21 +4599,11 @@ scheduleTable.addEventListener("dragover", (event) => {
 });
 scheduleTable.addEventListener("dragleave", (event) => {
   if (!event.relatedTarget || !scheduleTable.contains(event.relatedTarget)) {
-    updateReorderHighlight();
     updateDropHighlights();
   }
 });
 scheduleTable.addEventListener("drop", (event) => {
   tableDragActive = false;
-  const chip = event.target.closest(".person-chip");
-  if (canReorderWithinCell(tableMoveSource, chip)) {
-    event.preventDefault();
-    const placeAfter = placeAfterChip(chip, event.clientX);
-    const person = chip.dataset.person;
-    updateReorderHighlight();
-    reorderAssignment(tableMoveSource, person, placeAfter);
-    return;
-  }
   const cell = event.target.closest("td[data-date]");
   if (!cell) return;
   event.preventDefault();
@@ -4666,7 +4611,6 @@ scheduleTable.addEventListener("drop", (event) => {
 });
 scheduleTable.addEventListener("dragend", () => {
   tableDragActive = false;
-  updateReorderHighlight();
   if (tableMoveSource) {
     tableMoveSource = null;
     updateDropHighlights();
