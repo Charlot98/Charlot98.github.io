@@ -301,6 +301,11 @@ const echoChartSeries = [
   ["weekday", "非周末心超屋", "rgba(221, 40, 122, 0.62)"],
   ["weekend", "周末心超屋", "rgba(136, 19, 55, 0.90)"],
 ];
+const xrayReportChartGroups = new Set(["二年级"]);
+const xrayReportChartSeries = [
+  ["weekday", "非周末X线报告", "rgba(245, 158, 11, 0.72)"],
+  ["weekend", "周末X线报告", "rgba(180, 83, 9, 0.90)"],
+];
 function scheduleWithinPeriod(data, periodKey) {
   const [start, end] = String(periodKey || "").split("_");
   if (!start || !end) return cloneData(data || {});
@@ -360,6 +365,8 @@ let heatmapChart = null;
 let roomChart = null;
 let echoStatsChart = null;
 let echoStatsSnapshot = { people: [], counts: new Map() };
+let xrayReportStatsChart = null;
+let xrayReportStatsSnapshot = { people: [], counts: new Map() };
 let echoHistoryRequestId = 0;
 let echoHistoryLoading = false;
 let echoHistoryError = false;
@@ -3026,6 +3033,7 @@ function roomCountsByPerson() {
 function refreshLiveCharts() {
   renderRoomChart();
   renderEchoStatsChart();
+  renderXrayReportStatsChart();
   renderWeekendStatsChart();
   renderCampusStatsChart();
 }
@@ -3131,6 +3139,10 @@ function isEchoRoomColumn(columnId) {
   return columnId === "us-room-4" || columnId === "us-echo-east";
 }
 
+function isXrayReportColumn(columnId) {
+  return columnId === "xray-report" || columnId === "xray-report-east";
+}
+
 function latestCloudVersionForPeriod(periodKey) {
   return versions
     .filter((item) => item.cloud && item.periodKey === periodKey)
@@ -3143,13 +3155,19 @@ function echoHistoryPeriodKeys(periodKey = currentPeriodKey) {
   return keys.sort();
 }
 
+function allHistoryPeriodKeys(periodKey = currentPeriodKey) {
+  const keys = [...knownPeriodKeys()];
+  if (periodKey && !keys.includes(periodKey)) keys.push(periodKey);
+  return keys.sort();
+}
+
 function echoPeriodShortLabel(periodKey) {
   const month = periodMonth(periodKey);
   return month ? `${month}月` : formatPeriod(periodKey);
 }
 
-function collectEchoSources(periodKey = currentPeriodKey) {
-  return echoHistoryPeriodKeys(periodKey).map((key) => {
+function collectSourcesForPeriodKeys(keys) {
+  return keys.map((key) => {
     if (key === currentPeriodKey) {
       return {
         periodKey: key,
@@ -3173,8 +3191,16 @@ function collectEchoSources(periodKey = currentPeriodKey) {
   });
 }
 
-function echoStatsByPerson(sources) {
-  const targetPeople = people.filter((person) => echoChartGroups.has(groupByPerson.get(person)));
+function collectEchoSources(periodKey = currentPeriodKey) {
+  return collectSourcesForPeriodKeys(echoHistoryPeriodKeys(periodKey));
+}
+
+function collectXrayReportSources(periodKey = currentPeriodKey) {
+  return collectSourcesForPeriodKeys(allHistoryPeriodKeys(periodKey));
+}
+
+function stackedColumnStatsByPerson(sources, targetGroups, matchesColumn) {
+  const targetPeople = people.filter((person) => targetGroups.has(groupByPerson.get(person)));
   const counts = new Map(targetPeople.map((person) => [person, { weekday: 0, weekend: 0, byPeriod: [] }]));
   sources.forEach((source) => {
     if (!source.loaded || !source.scheduleData) return;
@@ -3183,17 +3209,17 @@ function echoStatsByPerson(sources) {
     Object.entries(source.scheduleData).forEach(([dateKey, day]) => {
       if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
       if (startDate && endDate && (dateKey < startDate || dateKey > endDate)) return;
-      const onEcho = new Set();
+      const matched = new Set();
       Object.entries(day).forEach(([columnId, names]) => {
-        if (!Array.isArray(names) || !isEchoRoomColumn(columnId)) return;
+        if (!Array.isArray(names) || !matchesColumn(columnId)) return;
         names.forEach((person) => {
-          if (periodMap.has(person)) onEcho.add(person);
+          if (periodMap.has(person)) matched.add(person);
         });
       });
-      if (!onEcho.size) return;
+      if (!matched.size) return;
       const dayOfWeek = new Date(`${dateKey}T00:00:00`).getDay();
       const bucket = (dayOfWeek === 0 || dayOfWeek === 6) ? "weekend" : "weekday";
-      onEcho.forEach((person) => {
+      matched.forEach((person) => {
         periodMap.get(person)[bucket] += 1;
       });
     });
@@ -3214,8 +3240,16 @@ function echoStatsByPerson(sources) {
   return { targetPeople, counts };
 }
 
+function echoStatsByPerson(sources) {
+  return stackedColumnStatsByPerson(sources, echoChartGroups, isEchoRoomColumn);
+}
+
+function xrayReportStatsByPerson(sources) {
+  return stackedColumnStatsByPerson(sources, xrayReportChartGroups, isXrayReportColumn);
+}
+
 async function loadEchoHistory(periodKey = currentPeriodKey) {
-  const sources = collectEchoSources(periodKey);
+  const sources = collectXrayReportSources(periodKey);
   const missing = sources
     .filter((source) => !source.isCurrent && source.meta && !source.loaded)
     .map((source) => source.meta);
@@ -3227,11 +3261,13 @@ async function loadEchoHistory(periodKey = currentPeriodKey) {
   echoHistoryLoading = true;
   echoHistoryError = false;
   renderEchoStatsChart();
+  renderXrayReportStatsChart();
   const results = await Promise.allSettled(missing.map((meta) => fetchVersionPayload(meta)));
   if (requestId !== echoHistoryRequestId || periodKey !== currentPeriodKey) return;
   echoHistoryLoading = false;
   echoHistoryError = results.some((item) => item.status === "rejected");
   renderEchoStatsChart();
+  renderXrayReportStatsChart();
 }
 
 function renderEchoStatsChart() {
@@ -3333,6 +3369,106 @@ function renderEchoStatsChart() {
       },
     },
     series: echoChartSeries.map(([seriesId, name, color]) => ({
+      name,
+      color,
+      data: targetPeople.map((person) => counts.get(person)[seriesId]),
+    })),
+  });
+}
+
+function renderXrayReportStatsChart() {
+  const host = document.querySelector("#xray-report-chart");
+  const metaNode = document.querySelector("#xray-report-chart-meta");
+  const sources = collectXrayReportSources(currentPeriodKey);
+  if (metaNode) {
+    const labels = sources
+      .filter((source) => source.loaded)
+      .map((source) => (source.isCurrent ? `${source.versionLabel}（当前）` : source.versionLabel));
+    let summary = labels.length ? `累计（所有排班每月最新一版）：${labels.join("、")}` : "";
+    if (echoHistoryLoading) summary += summary ? "（正在载入其余周期…）" : "正在载入其余周期…";
+    else if (echoHistoryError) summary += "（部分周期读取失败）";
+    metaNode.textContent = summary;
+  }
+  if (!host || !window.Highcharts) return;
+  const { targetPeople, counts } = xrayReportStatsByPerson(sources);
+  xrayReportStatsSnapshot = { people: targetPeople, counts };
+  const existingCategories = xrayReportStatsChart?.xAxis?.[0]?.categories || [];
+  const sameCategories = existingCategories.length === targetPeople.length
+    && existingCategories.every((name, index) => name === targetPeople[index]);
+  if (xrayReportStatsChart && sameCategories && xrayReportStatsChart.series.length === xrayReportChartSeries.length) {
+    xrayReportChartSeries.forEach(([seriesId], index) => {
+      xrayReportStatsChart.series[index].setData(targetPeople.map((person) => counts.get(person)[seriesId]), false);
+    });
+    xrayReportStatsChart.redraw();
+    return;
+  }
+  if (xrayReportStatsChart) {
+    xrayReportStatsChart.destroy();
+    xrayReportStatsChart = null;
+  }
+  xrayReportStatsChart = window.Highcharts.chart(host, {
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
+    title: { text: undefined },
+    accessibility: { enabled: false },
+    credits: { enabled: false },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
+    xAxis: {
+      categories: targetPeople,
+      labels: { rotation: 0, style: { fontSize: "10px", color: "#26384f" } },
+      lineColor: "#dce4ed",
+      tickLength: 0,
+    },
+    yAxis: {
+      min: 0,
+      allowDecimals: false,
+      title: { text: "次数", style: { fontSize: "9.5px", color: "#667085" } },
+      gridLineColor: "#eef2f7",
+      stackLabels: { enabled: true, style: { fontSize: "9.5px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
+    },
+    tooltip: {
+      shared: false,
+      style: { fontSize: "10px" },
+      formatter() {
+        const names = xrayReportStatsSnapshot.people;
+        const person = typeof this.x === "number" ? names[this.x] : this.x;
+        const group = groupByPerson.get(person) || "";
+        const entry = xrayReportStatsSnapshot.counts.get(person);
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        const total = Number.isFinite(this.total) ? `（合计：${this.total}次）` : "";
+        const breakdown = (entry?.byPeriod || [])
+          .map((item) => (item.weekend ? `${item.monthLabel} ${item.total}（周末${item.weekend}）` : `${item.monthLabel} ${item.total}`))
+          .join(" · ");
+        return `<b>${person || ""}</b>${group ? `（${group}）` : ""}<br>${dot} ${this.series.name}：<b>${this.y}次</b>${total}`
+          + (breakdown ? `<br><span style="color:#667085">各月：${breakdown}</span>` : "");
+      },
+    },
+    plotOptions: {
+      column: {
+        stacking: "normal",
+        borderWidth: 0,
+        maxPointWidth: 34,
+        animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
+        dataLabels: {
+          enabled: true,
+          style: { fontSize: "9.5px", fontWeight: "700", textOutline: "none", color: "#ffffff" },
+          formatter() {
+            return this.y ? this.y : null;
+          },
+        },
+      },
+    },
+    series: xrayReportChartSeries.map(([seriesId, name, color]) => ({
       name,
       color,
       data: targetPeople.map((person) => counts.get(person)[seriesId]),

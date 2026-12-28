@@ -114,6 +114,7 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(22px, 2.4vw, 31px); letter-
 .panel > .heatmap-scroll,
 .panel > .room-chart-scroll,
 .panel > .echo-chart-scroll,
+.panel > .xray-report-chart-scroll,
 .panel > .campus-chart-scroll,
 .panel > .weekend-stats-scroll {
   border-radius: 0 0 10px 10px;
@@ -124,6 +125,7 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(22px, 2.4vw, 31px); letter-
 .panel > .heatmap-scroll::-webkit-scrollbar,
 .panel > .room-chart-scroll::-webkit-scrollbar,
 .panel > .echo-chart-scroll::-webkit-scrollbar,
+.panel > .xray-report-chart-scroll::-webkit-scrollbar,
 .panel > .campus-chart-scroll::-webkit-scrollbar,
 .panel > .weekend-stats-scroll::-webkit-scrollbar {
   width: 0;
@@ -191,6 +193,8 @@ tbody td.is-drop-invalid,
 #room-chart { min-width: 1120px; height: 288px; }
 .echo-chart-scroll { overflow-x: auto; padding: 6px 5px 10px; background: #fff; }
 #echo-chart { min-width: 560px; height: 288px; }
+.xray-report-chart-scroll { overflow-x: auto; padding: 6px 5px 10px; background: #fff; }
+#xray-report-chart { min-width: 420px; height: 288px; }
 .campus-chart-scroll { overflow-x: auto; padding: 6px 5px 10px; background: #fff; }
 #campus-chart { min-width: 1120px; height: 288px; }
 .weekend-stats-scroll { overflow-x: auto; padding: 6px 5px 10px; background: #fff; }
