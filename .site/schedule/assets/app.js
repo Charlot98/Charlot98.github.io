@@ -236,11 +236,6 @@ function closureLabel(dateKey) {
   return closures.find(({ start, end }) => dateKey >= start && dateKey <= end)?.label || "";
 }
 
-function versionRequest(person, dateKey) {
-  if (closureLabel(dateKey)) return "";
-  return currentVersion?.payload?.requests?.[`${person}::${dateKey}`] || "";
-}
-
 function coordinationCapacity(dateKey) {
   if (isRules2027Period()) return 6;
   const weekday = new Date(`${dateKey}T00:00:00`).getDay();
@@ -900,7 +895,8 @@ function syncHeatmapPreference(person, dateKey) {
   const key = `${person}::${dateKey}`;
   const before = parsePreference(preferences[key] || "");
   const shifts = shiftsFor(person, dateKey);
-  const sticky = before.content === "rest" || before.content === "no-night";
+  const sticky = before.content === "rest" || before.content === "no-night"
+    || (before.content === "annual-leave" && manualPreferences[key] === "annual-leave");
   if (sticky) return;
   let content = sticky ? before.content : undefined;
   let tone;
@@ -1418,9 +1414,9 @@ function manualTooltipHTML(custom) {
 // 优先使用手动的休息约束。其他班次的颜色由实际排班决定。
 function heatmapPreferenceForCell(stored, manual) {
   const manualContent = parsePreference(manual).content;
-  if (manualContent === "rest" || manualContent === "no-night") return manual;
+  if (["rest", "no-night", "annual-leave"].includes(manualContent)) return manual;
   const storedContent = parsePreference(stored).content;
-  if (manualContent && (storedContent === "rest" || storedContent === "no-night")) return "";
+  if (manualContent && ["rest", "no-night", "annual-leave"].includes(storedContent)) return "";
   return stored;
 }
 
@@ -2073,12 +2069,12 @@ function getQuotaWeekIssues(currentDates) {
           night += 1;
           if (!shifts.length) nightOnly.push(dateKey);
         }
-        const mark = parsePreference(preferences[`${person}::${dateKey}`]).content;
-        const request = versionRequest(person, dateKey);
+        const key = `${person}::${dateKey}`;
+        const mark = parsePreference(heatmapPreferenceForCell(preferences[key], manualPreferences[key])).content;
         const hasWork = shifts.some((shift) => shift !== "annual-leave");
-        const onLeave = shifts.includes("annual-leave") || mark === "annual-leave" || request === "annual-leave";
-        const rested = mark === "rest" || request === "rest" || Boolean(schedule[dateKey]?.rest?.includes(person));
-        if (onLeave || rested || mark === "no-night" || request === "no-night") nightLimited = true;
+        const onLeave = shifts.includes("annual-leave") || mark === "annual-leave";
+        const rested = mark === "rest" || Boolean(schedule[dateKey]?.rest?.includes(person));
+        if (onLeave || rested || mark === "no-night") nightLimited = true;
         if (hasWork) worked += 1;
         if (hasWork || onLeave) white += 1;
         if (!rested || hasWork || onLeave) available += 1;
@@ -2193,11 +2189,7 @@ function renderHeatmap() {
     const key = `${person}::${dateKey}`;
     const stored = campusHidden ? "" : preferences[key];
     const manual = campusHidden ? "" : manualPreferences[key];
-    // 版本内的休假申请只随本版本显示，不写入整个周期共用的标注。
-    const request = campusHidden ? "" : versionRequest(person, dateKey);
-    const original = request && manualPreferences[key];
-    const clash = original && original !== request;
-    const preference = request || heatmapPreferenceForCell(stored, manual);
+    const preference = heatmapPreferenceForCell(stored, manual);
     const planned = pendingFixedAnnotation(fixedMarks[key], stored, manual, shifts);
     const effective = effectivePreference(preference, shifts);
     const parsed = parsePreference(effective);
@@ -2224,8 +2216,6 @@ function renderHeatmap() {
     const labels = shifts.map((shift) => shiftLabels[shift] || shift);
     const { day, weekday } = dateLabelByKey.get(dateKey);
     const issues = [
-      request && (clash || request !== "annual-leave") && { level: clash ? "danger" : "warn", text: describePreference(request) + "申请" +
-        (clash ? "，与原标注“" + describePreference(original) + "”重叠，待核" : "") },
       hasWhiteConflict && { level: "danger", text: "同日多白班" },
       reportConflict && { level: "danger", text: "东、西区X线报告合计每天最多1人" },
       parsed.content === "rest" && !restHonored && { level: "danger", text: "普休未满足" },
@@ -2256,7 +2246,7 @@ function renderHeatmap() {
       x,
       y: yPositions[personIndex],
       value: 1,
-      color: clash ? "#ffbf80" : campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
+      color: campusHidden ? colors.none : hasWhiteConflict || overCapacityShifts.length || (parsed.content === "rest" && !restHonored) ? colors.conflict
         : category === "rest" || (parsed.content === "no-night" && !shifts.length) ? "rgba(0, 0, 0, 0)"
           : nightShiftColor || colors[category],
       className: reportConflict ? `${pointClassName} xray-report-conflict` : pointClassName,
@@ -2271,8 +2261,7 @@ function renderHeatmap() {
         dateKey,
         dateLabel: `${day} ${weekday}`,
         issues,
-        marker: clash ? (request === "annual-leave" ? "年?" : "休?") : request === "no-night" ? "不夜" : request === "annual-leave" ? "年"
-          : campusHidden ? "" : planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
+        marker: campusHidden ? "" : planned?.marker || mainHeatmapMarker(person, preference, shifts, restHonored, dateKey),
         noNight: parsed.content === "no-night",
         conflict: hasWhiteConflict,
         category: swapCategory,
@@ -2565,7 +2554,8 @@ async function exportExcel() {
     const darkTextCategories = new Set(["none", "rest", "other", "day"]);
     const appearanceFor = (person, dateKey) => {
       const shifts = shiftsFor(person, dateKey);
-      const preference = preferences[`${person}::${dateKey}`];
+      const key = `${person}::${dateKey}`;
+      const preference = heatmapPreferenceForCell(preferences[key], manualPreferences[key]);
       const parsed = parsePreference(effectivePreference(preference, shifts));
       const restHonored = parsed.content === "rest" && shifts.length === 0;
       const category = mainHeatmapCategory(preference, shifts);
@@ -2801,7 +2791,6 @@ async function importExcelFile(file) {
       status: "Excel导入",
       periodKey,
       savedAt: new Date().toISOString(),
-      ...(base.source?.requests ? { requests: cloneData(base.source.requests) } : {}),
       ...(base.source?.closures ? { closures: cloneData(base.source.closures) } : {}),
       ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
       preferences: importedPreferences,
@@ -4029,7 +4018,6 @@ function currentPayload(versionNumber, label) {
     periodKey: currentPeriodKey || `${dates[0]}_${dates.at(-1)}`,
     savedAt: new Date().toISOString(),
     ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
-    ...(currentVersion?.payload?.requests ? { requests: cloneData(currentVersion.payload.requests) } : {}),
     ...(currentVersion?.payload?.closures ? { closures: cloneData(currentVersion.payload.closures) } : {}),
     ...(currentVersion?.payload?.seniorNightRotation ? { seniorNightRotation: true } : {}),
     preferences: cloneData(preferences),
