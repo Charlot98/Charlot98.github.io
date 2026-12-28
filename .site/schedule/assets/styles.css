@@ -167,6 +167,8 @@ tbody td.has-search-match { background: #ffe08a; box-shadow: inset 0 0 0 2px #f5
 .person-chip.resident { background: #edf8f3; color: #276c55; }
 .person-chip.assistant { background: #fff4e6; color: #8b5b20; }
 .person-chip.is-conflict { background: #ffe3e3; color: #a51010; box-shadow: inset 0 0 0 1px rgb(var(--state-danger)); font-weight: 800; }
+.person-chip.is-reorder-before { box-shadow: -3px 0 0 rgb(0 144 242 / 85%); }
+.person-chip.is-reorder-after { box-shadow: 3px 0 0 rgb(0 144 242 / 85%); }
 .supervision-pair { display: inline-flex; align-items: center; white-space: nowrap; margin: 1px 3px 1px 0; }
 .supervision-pair .person-chip { margin: 0; }
 .supervision-slash { padding: 0 2px; color: #526477; font-weight: 700; }

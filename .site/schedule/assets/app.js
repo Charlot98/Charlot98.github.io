@@ -277,6 +277,26 @@ function sortByLevel(names) {
   return [...names].sort((left, right) => (rank(left) === rank(right) ? 0 : rank(left) - rank(right)));
 }
 
+const cellOrderSeparator = "、";
+
+// 默认按级别排；手动排过的格子沿用手动顺序，之后新加入的人按级别插入。
+function orderCellNames(dateKey, columnId, names) {
+  const sorted = sortByLevel(names);
+  const saved = cellOrders[`${dateKey}::${columnId}`];
+  if (!saved) return sorted;
+  const present = new Set(names);
+  const ordered = saved.split(cellOrderSeparator).filter((name) => present.has(name));
+  const placed = new Set(ordered);
+  const rank = (name) => levelRankByPerson.get(name) ?? Infinity;
+  for (const name of sorted) {
+    if (placed.has(name)) continue;
+    const next = ordered.findIndex((other) => rank(other) > rank(name));
+    ordered.splice(next < 0 ? ordered.length : next, 0, name);
+    placed.add(name);
+  }
+  return ordered;
+}
+
 function sortNightRoster(names) {
   return names
     .map((name, index) => ({ name, index }))
@@ -394,11 +414,14 @@ let tableCampus = "all";
 const collapsibleTableColumns = new Set(["outpatient", "management", "annual-leave", "expansion"]);
 const extraColumnsToggleId = "__extra-toggle__";
 let heatmapCampus = "all";
+/** 手动调整过的格内顺序：`日期::显示列` → 以顿号连接的姓名。 */
+let cellOrders = {};
 let tableMoveSource = null;
 let tableDragActive = false;
 let dropHighlightSource = null;
 let dropHighlightCells = [];
 let activeDropCell = null;
+let reorderHighlightChip = null;
 let tableChartRefreshPending = false;
 let tableStatus = "";
 let heatmapSwapSource = null;
@@ -570,6 +593,7 @@ function renderTable(dateKeys = null) {
   dropHighlightSource = null;
   dropHighlightCells = [];
   activeDropCell = null;
+  reorderHighlightChip = null;
   const table = document.querySelector("#schedule-table");
   const dates = Object.keys(schedule).sort();
   const panes = [...table.querySelectorAll("[data-schedule-pane]")].map((pane) => {
@@ -582,8 +606,8 @@ function renderTable(dateKeys = null) {
   const changedDates = new Set(dateKeys || []);
   if (partial) {
     table.classList.toggle("is-move-active", Boolean(tableMoveSource));
-    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-row-unmovable').forEach(node => {
-      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-row-unmovable');
+    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-reorder-before, .is-reorder-after, .is-row-unmovable').forEach(node => {
+      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-reorder-before', 'is-reorder-after', 'is-row-unmovable');
     });
   } else {
     table.classList?.toggle("is-move-active", Boolean(tableMoveSource));
@@ -638,7 +662,7 @@ function renderTable(dateKeys = null) {
         const coordinationOver = isCoordination && coordinationCount > coordinationCapacity(dateKey);
         const roster = isCoordination ? coordinationEntries(schedule[dateKey]) : null;
         const rawNames = roster ? roster.map(({ name }) => name) : (schedule[dateKey][id] || []);
-        const names = sortByLevel(rawNames);
+        const names = orderCellNames(dateKey, id, rawNames);
         const eligible = tableMoveSource && canMoveAssignment(tableMoveSource, dateKey, id);
         const nightLike = isNightColumn(id);
         const columnOf = (name) => roster?.find((item) => item.name === name)?.columnId || id;
@@ -773,6 +797,66 @@ function moveAssignment(source, targetDateKey, targetColumnId) {
   commitUndo(undoSnapshot);
   queueAnnotationSave();
   queueSilentScheduleSave("排班已调整，正在自动同步…");
+}
+
+function isSourceCell(source, cell) {
+  return Boolean(source?.cellColumnId && cell
+    && cell.dataset.date === source.dateKey
+    && cell.dataset.column === source.cellColumnId);
+}
+
+// 同一格内拖动时，取指针所在或离指针最近的人员作为插入参照。
+function reorderTarget(cell, person, clientX, clientY) {
+  let best = null;
+  for (const chip of cell.querySelectorAll(".person-chip")) {
+    const rect = chip.getBoundingClientRect();
+    const dx = Math.max(rect.left - clientX, 0, clientX - rect.right);
+    const dy = Math.max(rect.top - clientY, 0, clientY - rect.bottom);
+    const distance = dy * 1000 + dx;
+    if (!best || distance < best.distance) best = { chip, distance, placeAfter: clientX > rect.left + rect.width / 2 };
+  }
+  return best && best.chip.dataset.person !== person ? best : null;
+}
+
+function updateReorderHighlight(target = null) {
+  if (reorderHighlightChip && reorderHighlightChip !== target?.chip) {
+    reorderHighlightChip.classList.remove("is-reorder-before", "is-reorder-after");
+  }
+  if (target) {
+    target.chip.classList.toggle("is-reorder-before", !target.placeAfter);
+    target.chip.classList.toggle("is-reorder-after", target.placeAfter);
+  }
+  reorderHighlightChip = target?.chip || null;
+}
+
+function reorderAssignment(source, targetPerson, placeAfter) {
+  const { dateKey, cellColumnId, person } = source;
+  const rawNames = cellColumnId === coordinationColumnId
+    ? coordinationEntries(schedule[dateKey]).map(({ name }) => name)
+    : (schedule[dateKey]?.[cellColumnId] || []);
+  const names = orderCellNames(dateKey, cellColumnId, rawNames);
+  const next = names.filter((name) => name !== person);
+  const anchor = next.indexOf(targetPerson);
+  if (!canEdit || anchor < 0 || !names.includes(person)) return;
+  next.splice(placeAfter ? anchor + 1 : anchor, 0, person);
+  const joined = next.join(cellOrderSeparator);
+  const changed = joined !== names.join(cellOrderSeparator);
+  tableMoveSource = null;
+  if (changed) {
+    const undoSnapshot = captureScheduleSnapshot();
+    const key = `${dateKey}::${cellColumnId}`;
+    // 拖回默认顺序时不再保留手动记录。
+    if (joined === sortByLevel(rawNames).join(cellOrderSeparator)) delete cellOrders[key];
+    else cellOrders[key] = joined;
+    // 带教配对取决于存储顺序，需同步。
+    if (ultrasoundSupervisionEnabled && cellColumnId.startsWith("us-room-")) {
+      schedule[dateKey][cellColumnId] = next;
+      queueTableChartRefresh();
+    }
+    commitUndo(undoSnapshot);
+  }
+  renderTable([dateKey]);
+  if (changed) queueSilentScheduleSave("顺序已调整，正在自动同步…");
 }
 
 function occupiedDropDates(source) {
@@ -1019,7 +1103,7 @@ let collabInFlight = false;
 let liveChartsRefreshPending = false;
 let syncedRevision = 0;
 let syncedAnnotationAt = "";
-let collabBase = { schedule: {}, preferences: {}, manualPreferences: {} };
+let collabBase = { schedule: {}, preferences: {}, manualPreferences: {}, cellOrders: {} };
 let collabTimer = 0;
 
 function scheduleCellMap(data) {
@@ -1076,7 +1160,7 @@ function applyPreferenceDiff(target, diff) {
 }
 
 function rememberCollabBase(revision = syncedRevision, annotationUpdatedAt = syncedAnnotationAt) {
-  collabBase = { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences) };
+  collabBase = { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences), cellOrders: cloneData(cellOrders) };
   syncedRevision = Number(revision || 0);
   syncedAnnotationAt = annotationUpdatedAt || "";
 }
@@ -1088,10 +1172,11 @@ function renderPresence(editors) {
   names.textContent = accounts.length ? accounts.join("、") : "—";
 }
 
-function rebaseOntoRemote(remoteSchedule, remotePreferences, remoteManualPreferences = manualPreferences) {
+function rebaseOntoRemote(remoteSchedule, remotePreferences, remoteManualPreferences = manualPreferences, remoteCellOrders = {}) {
   const scheduleDiff = changedScheduleCells(collabBase.schedule, schedule);
   const preferenceDiff = changedPreferenceEntries(collabBase.preferences, preferences);
   const manualDiff = changedPreferenceEntries(collabBase.manualPreferences, manualPreferences);
+  const orderDiff = changedPreferenceEntries(collabBase.cellOrders, cellOrders);
   schedule = cloneData(remoteSchedule || {});
   applyScheduleCellDiff(schedule, scheduleDiff);
   normalizeNightRosters();
@@ -1099,14 +1184,17 @@ function rebaseOntoRemote(remoteSchedule, remotePreferences, remoteManualPrefere
   applyPreferenceDiff(preferences, preferenceDiff);
   manualPreferences = cloneData(remoteManualPreferences || {});
   applyPreferenceDiff(manualPreferences, manualDiff);
+  cellOrders = cloneData(remoteCellOrders || {});
+  applyPreferenceDiff(cellOrders, orderDiff);
   annotationsByPeriod.set(currentPeriodKey, cloneData(preferences));
   manualAnnotationsByPeriod.set(currentPeriodKey, cloneData(manualPreferences));
   collabBase = {
     schedule: cloneData(remoteSchedule || {}),
     preferences: cloneData(remotePreferences || {}),
     manualPreferences: cloneData(remoteManualPreferences || {}),
+    cellOrders: cloneData(remoteCellOrders || {}),
   };
-  return scheduleDiff.size > 0 || preferenceDiff.size > 0 || manualDiff.size > 0;
+  return scheduleDiff.size > 0 || preferenceDiff.size > 0 || manualDiff.size > 0 || orderDiff.size > 0;
 }
 
 function ensureScheduleDay(dateKey) {
@@ -1231,7 +1319,7 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         } catch (error) {
           if (error.status !== 409 || !error.version?.payload || attempt === 2) throw error;
           syncedRevision = Number(error.version.revision || syncedRevision);
-          rebaseOntoRemote(migrateEastColumns(scheduleWithinPeriod(error.version.payload.schedule, currentPeriodKey), error.version.payload.campuses), error.version.payload.preferences);
+          rebaseOntoRemote(migrateEastColumns(scheduleWithinPeriod(error.version.payload.schedule, currentPeriodKey), error.version.payload.campuses), error.version.payload.preferences, undefined, error.version.payload.cellOrders);
           renderTable();
           renderHeatmap();
           queueLiveChartsRefresh();
@@ -1248,6 +1336,7 @@ function queueSilentScheduleSave(notice = "正在同步当前版本…") {
         schedule: scheduleWithinPeriod(cloudPayload.schedule, currentPeriodKey),
         preferences: cloneData(cloudPayload.preferences || {}),
         manualPreferences: cloneData(manualPreferences),
+        cellOrders: cloneData(cloudPayload.cellOrders || {}),
       };
       if (revision === scheduleSaveRevision) {
         const done = `已更新${cloudVersion.label}`;
@@ -2483,7 +2572,7 @@ async function exportExcel() {
     dates.forEach((dateKey, index) => {
       const { day, weekday, date } = dateLabel(dateKey);
       const row = totalSheet.addRow([`${day} ${weekday}`, ...exportColumns.map(([id]) => {
-        const names = sortByLevel(id === coordinationColumnId ? coordinationEntries(schedule[dateKey]).map(({ name }) => name) : (schedule[dateKey][id] || []));
+        const names = orderCellNames(dateKey, id, id === coordinationColumnId ? coordinationEntries(schedule[dateKey]).map(({ name }) => name) : (schedule[dateKey][id] || []));
         if (ultrasoundSupervisionEnabled && id.startsWith("us-room-")) {
           return roomRosterEntries(schedule[dateKey], id, names).map(reportRosterEntryText).join("、");
         }
@@ -2759,6 +2848,7 @@ async function importExcelFile(file) {
       periodKey,
       savedAt: new Date().toISOString(),
       ...(base.source?.closures ? { closures: cloneData(base.source.closures) } : {}),
+      ...(base.source?.cellOrders ? { cellOrders: cloneData(base.source.cellOrders) } : {}),
       ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
       preferences: importedPreferences,
       schedule: cloneData(schedule),
@@ -3898,7 +3988,7 @@ const undoLimit = 40;
 let undoOwner = null;
 
 function captureScheduleSnapshot() {
-  return { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences) };
+  return { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences), cellOrders: cloneData(cellOrders) };
 }
 
 function updateUndoButtons() {
@@ -3925,6 +4015,7 @@ function historyDiff(fromSnapshot, toSnapshot) {
     schedule: Object.fromEntries(changedScheduleCells(fromSnapshot.schedule, toSnapshot.schedule)),
     preferences: Object.fromEntries(changedPreferenceEntries(fromSnapshot.preferences, toSnapshot.preferences)),
     manualPreferences: Object.fromEntries(changedPreferenceEntries(fromSnapshot.manualPreferences, toSnapshot.manualPreferences)),
+    cellOrders: Object.fromEntries(changedPreferenceEntries(fromSnapshot.cellOrders, toSnapshot.cellOrders)),
   };
 }
 
@@ -3932,7 +4023,7 @@ function commitUndo(beforeSnapshot) {
   if (!beforeSnapshot || !canEdit) return;
   const afterSnapshot = captureScheduleSnapshot();
   const redo = historyDiff(beforeSnapshot, afterSnapshot);
-  if (!Object.keys(redo.schedule).length && !Object.keys(redo.preferences).length && !Object.keys(redo.manualPreferences).length) return;
+  if (!Object.keys(redo.schedule).length && !Object.keys(redo.preferences).length && !Object.keys(redo.manualPreferences).length && !Object.keys(redo.cellOrders).length) return;
   undoStack.push({ undo: historyDiff(afterSnapshot, beforeSnapshot), redo });
   if (undoStack.length > undoLimit) undoStack.shift();
   redoStack.length = 0;
@@ -3985,7 +4076,14 @@ function applyOwnedChange(nextValues, expectedValues) {
     applyPreferenceDiff(preferences, preferenceDiff);
     if (currentPeriodKey) annotationsByPeriod.set(currentPeriodKey, cloneData(preferences));
   }
-  return { applied, skipped, schedule: scheduleDiff.size > 0, preferences: preferenceDiff.size > 0 || manualDiff.size > 0 };
+  const orderDiff = new Map();
+  Object.entries(nextValues.cellOrders || {}).forEach(([key, value]) => {
+    if ((cellOrders[key] || "") !== (expectedValues.cellOrders?.[key] ?? "")) { skipped += 1; return; }
+    orderDiff.set(key, value);
+    applied += 1;
+  });
+  applyPreferenceDiff(cellOrders, orderDiff);
+  return { applied, skipped, schedule: scheduleDiff.size > 0 || orderDiff.size > 0, preferences: preferenceDiff.size > 0 || manualDiff.size > 0 };
 }
 
 function finishHistoryChange(result, notice) {
@@ -4072,6 +4170,7 @@ async function publishLocalSchedule() {
     schedule: scheduleWithinPeriod(cloudPayload.schedule, currentPeriodKey),
     preferences: cloneData(cloudPayload.preferences || {}),
     manualPreferences: cloneData(manualPreferences),
+    cellOrders: cloneData(cloudPayload.cellOrders || {}),
   };
   renderVersionOptions(meta.id);
   updatePeriodDisplay(currentPeriodKey);
@@ -4116,6 +4215,7 @@ function currentPayload(versionNumber, label) {
     ...(ultrasoundSupervisionEnabled ? { ultrasoundSupervision: { enabled: true } } : {}),
     ...(currentVersion?.payload?.closures ? { closures: cloneData(currentVersion.payload.closures) } : {}),
     ...(currentVersion?.payload?.seniorNightRotation ? { seniorNightRotation: true } : {}),
+    ...(Object.keys(cellOrders).length ? { cellOrders: cloneData(cellOrders) } : {}),
     preferences: cloneData(preferences),
     schedule: savedSchedule,
   };
@@ -4339,6 +4439,7 @@ async function loadVersion(versionId, preloaded = null) {
   if (revision !== versionLoadRevision) return;
   const boundaryResult = cachedBoundary ? null : loadPeriodBoundary(periodKey);
   schedule = migrateEastColumns(scheduleWithinPeriod(payload.schedule, periodKey), payload.campuses);
+  cellOrders = cloneData(payload.cellOrders || {});
   normalizeNightRosters();
   ultrasoundSupervisionEnabled = Boolean(payload.ultrasoundSupervision?.enabled);
   applyUltrasoundAllocation();
@@ -4456,13 +4557,13 @@ async function syncLiveCollab() {
       : (result.version.payload?.preferences || {});
     const remoteManualPreferences = await fetchManualPreferences(currentPeriodKey, remotePreferences, true);
     if (currentVersion?.id !== versionId || hasPendingLocalSync() || tableDragActive) return;
-    const keptLocal = rebaseOntoRemote(remoteSchedule, remotePreferences, remoteManualPreferences);
+    const keptLocal = rebaseOntoRemote(remoteSchedule, remotePreferences, remoteManualPreferences, result.version.payload?.cellOrders);
     syncedRevision = Number(result.version.revision || revision);
     syncedAnnotationAt = annotation?.annotations?.updatedAt || annotationAt;
     currentVersion.payload = cloneData(result.version.payload);
     currentVersion.revision = syncedRevision;
     if (!keptLocal) {
-      collabBase = { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences) };
+      collabBase = { schedule: cloneData(schedule), preferences: cloneData(preferences), manualPreferences: cloneData(manualPreferences), cellOrders: cloneData(cellOrders) };
     }
     renderTable();
     renderHeatmap();
@@ -4580,7 +4681,12 @@ scheduleTable.addEventListener("dragstart", (event) => {
   const chip = event.target.closest(".person-chip");
   if (!chip) return;
   tableDragActive = true;
-  tableMoveSource = { person: chip.dataset.person, dateKey: chip.dataset.date, columnId: chip.dataset.column };
+  tableMoveSource = {
+    person: chip.dataset.person,
+    dateKey: chip.dataset.date,
+    columnId: chip.dataset.column,
+    cellColumnId: chip.closest("td[data-date]")?.dataset.column,
+  };
   event.dataTransfer.effectAllowed = "move";
   event.dataTransfer.setData("text/plain", JSON.stringify(tableMoveSource));
   requestAnimationFrame(() => updateDropHighlights());
@@ -4588,6 +4694,14 @@ scheduleTable.addEventListener("dragstart", (event) => {
 scheduleTable.addEventListener("dragover", (event) => {
   if (!tableMoveSource) return;
   const cell = event.target.closest("td[data-date]");
+  if (isSourceCell(tableMoveSource, cell)) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    updateDropHighlights();
+    updateReorderHighlight(reorderTarget(cell, tableMoveSource.person, event.clientX, event.clientY));
+    return;
+  }
+  updateReorderHighlight();
   if (!cell) {
     updateDropHighlights();
     return;
@@ -4599,6 +4713,7 @@ scheduleTable.addEventListener("dragover", (event) => {
 });
 scheduleTable.addEventListener("dragleave", (event) => {
   if (!event.relatedTarget || !scheduleTable.contains(event.relatedTarget)) {
+    updateReorderHighlight();
     updateDropHighlights();
   }
 });
@@ -4607,10 +4722,17 @@ scheduleTable.addEventListener("drop", (event) => {
   const cell = event.target.closest("td[data-date]");
   if (!cell) return;
   event.preventDefault();
+  if (isSourceCell(tableMoveSource, cell)) {
+    const target = reorderTarget(cell, tableMoveSource.person, event.clientX, event.clientY);
+    updateReorderHighlight();
+    if (target) reorderAssignment(tableMoveSource, target.chip.dataset.person, target.placeAfter);
+    return;
+  }
   moveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column);
 });
 scheduleTable.addEventListener("dragend", () => {
   tableDragActive = false;
+  updateReorderHighlight();
   if (tableMoveSource) {
     tableMoveSource = null;
     updateDropHighlights();
