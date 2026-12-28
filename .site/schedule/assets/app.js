@@ -347,7 +347,20 @@ let currentVersion = null;
 let currentPeriodKey = "";
 let query = "";
 let personSearchIndex = new Map();
-const PERSON_PINYIN = {"一":"yi","丛":"cong","凡":"fan","于":"yu","亦":"yi","付":"fu","伊":"yi","俊":"jun","兆":"zhao","全":"quan","军":"jun","冯":"feng","刘":"liu","利":"li","博":"bo","可":"ke","吴":"wu","姝":"shu","娜":"na","婕":"jie","婷":"ting","嫣":"yan","安":"an","家":"jia","川":"chuan","张":"zhang","彭":"peng","徐":"xu","志":"zhi","思":"si","怡":"yi","慜":"min","慧":"hui","懿":"yi","成":"cheng","戴":"dai","扬":"yang","明":"ming","晓":"xiao","曲":"qu","李":"li","杨":"yang","杰":"jie","析":"xi","林":"lin","梁":"liang","梅":"mei","榕":"rong","欣":"xin","段":"duan","江":"jiang","沈":"shen","涵":"han","淳":"chun","烨":"ye","爽":"shuang","王":"wang","珊":"shan","琪":"qi","琳":"lin","瑞":"rui","璇":"xuan","璐":"lu","白":"bai","睿":"rui","祥":"xiang","秋":"qiu","竻":"le","艺":"yi","芳":"fang","芷":"zhi","苏":"su","若":"ruo","莹":"ying","萌":"meng","蓝":"lan","蕾":"lei","袁":"yuan","诗":"shi","赵":"zhao","越":"yue","路":"lu","轩":"xuan","邈":"miao","邝":"kuang","铭":"ming","镜":"jing","闫":"yan","闻":"wen","阳":"yang","陈":"chen","雨":"yu","雪":"xue","雯":"wen","马":"ma","龙":"long"};
+const PERSON_PINYIN = {
+  "一":"yi","丛":"cong","凡":"fan","于":"yu","亦":"yi","付":"fu","伊":"yi","俊":"jun","倩":"qian",
+  "兆":"zhao","全":"quan","军":"jun","冯":"feng","刘":"liu","利":"li","博":"bo","可":"ke","吴":"wu",
+  "姝":"shu","娜":"na","婕":"jie","婷":"ting","嫣":"yan","子":"zi","安":"an","家":"jia","川":"chuan",
+  "张":"zhang","彭":"peng","徐":"xu","志":"zhi","思":"si","怡":"yi","慜":"min","慧":"hui","懿":"yi",
+  "成":"cheng","戴":"dai","扬":"yang","明":"ming","晓":"xiao","曲":"qu","李":"li","杨":"yang","杰":"jie",
+  "析":"xi","林":"lin","梁":"liang","梅":"mei","榕":"rong","欣":"xin","段":"duan","江":"jiang","沈":"shen",
+  "涵":"han","淳":"chun","烨":"ye","爽":"shuang","王":"wang","珊":"shan","琪":"qi","琳":"lin","琰":"yan",
+  "瑞":"rui","璇":"xuan","璐":"lu","白":"bai","睿":"rui","祥":"xiang","秋":"qiu","竻":"le","艺":"yi",
+  "芳":"fang","芷":"zhi","苏":"su","若":"ruo","莹":"ying","萌":"meng","蕊":"rui","蓝":"lan","蕾":"lei",
+  "袁":"yuan","诗":"shi","赵":"zhao","越":"yue","路":"lu","轩":"xuan","邢":"xing","邈":"miao","邝":"kuang",
+  "金":"jin","铭":"ming","镜":"jing","闫":"yan","闻":"wen","阳":"yang","陈":"chen","雨":"yu","雪":"xue",
+  "雯":"wen","马":"ma","龙":"long",
+};
 let heatmapChart = null;
 let roomChart = null;
 let echoStatsChart = null;
