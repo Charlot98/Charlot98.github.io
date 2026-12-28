@@ -122,13 +122,15 @@ function staffRuleIssue(day, dateKey) {
       if (!names.includes(person)) continue;
       if (!isStaffActive(person, dateKey)) return `${person}尚未入职`;
       if (rule.night === 0 && isNightColumn(role)) return `${person}只排白班`;
+      if (rule.supervisedScan && rule.xrayWeekly && ["xray-shooting", "xray-shooting-east"].includes(role)) continue;
       if (rule.xrayMinimum && !["xray-shooting", "xray-shooting-east", "us-new-coordination",
           "us-coordination-teaching", "us-coordination-east", "rest", "no-night", "annual-leave", "expansion"].includes(role)) {
         return `${person}安排X线拍摄或超声统筹`;
       }
       if (rule.supervisedScan && !["rest", "no-night", "annual-leave", "expansion"].includes(role)
           && (!scanRooms.includes(role) || !hasScanSupervisor(names))) {
-        return `${person}只排超声扫查，须有高级医师或中级医师同屋`;
+        const duties = rule.xrayWeekly ? "安排X线拍摄或超声扫查" : "只排超声扫查";
+        return `${person}${duties}，超声须有高级医师或中级医师同屋`;
       }
     }
   }
@@ -968,6 +970,9 @@ function personWorksEast(person) {
 function manualColumnFor(person, mode, dateKey) {
   const rule = latestRoster?.staffRules?.[person];
   if (rule?.night === 0 && isNightColumn(mode)) return "";
+  if (rule?.supervisedScan && rule.xrayWeekly && mode === "xray") {
+    return personWorksEast(person) ? "xray-shooting-east" : "xray-shooting";
+  }
   if (rule?.supervisedScan && ["us", "ct", "xray", "outpatient", "outpatient-follow", "management"].includes(mode)) {
     if (mode !== "us") return "";
     const day = schedule[dateKey] || {};
@@ -2057,10 +2062,14 @@ function getQuotaWeekIssues(currentDates) {
       });
       const restLimited = spansClosure || (white < quota.white && white >= available);
       const texts = [];
-      if (staffRule?.xrayMinimum && !spansClosure) {
+      const weeklyShots = is2027 ? staffRule?.xrayWeekly : null;
+      if ((staffRule?.xrayMinimum || weeklyShots) && !spansClosure) {
         const shots = weekDates.filter(date => ["xray-shooting", "xray-shooting-east"]
           .some(role => schedule[date]?.[role]?.includes(person))).length;
         if (shots < staffRule.xrayMinimum) texts.push(`本周X线拍摄${shots}次，目标至少${staffRule.xrayMinimum}次`);
+        if (weeklyShots && shots !== weeklyShots) {
+          texts.push(`本周X线拍摄${shots}次，目标${weeklyShots}次`);
+        }
       }
       const nightMismatch = nightQuota !== null && nightQuota > 0
         && (night > nightQuota || (night < nightQuota && !restLimited && !nightLimited));
