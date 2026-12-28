@@ -301,6 +301,11 @@ const campusChartSeries = [
   ["west", "西区", "rgba(0, 144, 242, 0.78)"],
   ["east", "东区", "rgba(34, 160, 120, 0.82)"],
 ];
+const echoChartGroups = new Set(["二年级", "一年级"]);
+const echoChartSeries = [
+  ["weekday", "非周末心超屋", "rgba(221, 40, 122, 0.62)"],
+  ["weekend", "周末心超屋", "rgba(136, 19, 55, 0.90)"],
+];
 function scheduleWithinPeriod(data, periodKey) {
   const [start, end] = String(periodKey || "").split("_");
   if (!start || !end) return cloneData(data || {});
@@ -345,6 +350,11 @@ let personSearchIndex = new Map();
 const PERSON_PINYIN = {"一":"yi","丛":"cong","凡":"fan","于":"yu","亦":"yi","付":"fu","伊":"yi","俊":"jun","兆":"zhao","全":"quan","军":"jun","冯":"feng","刘":"liu","利":"li","博":"bo","可":"ke","吴":"wu","姝":"shu","娜":"na","婕":"jie","婷":"ting","嫣":"yan","安":"an","家":"jia","川":"chuan","张":"zhang","彭":"peng","徐":"xu","志":"zhi","思":"si","怡":"yi","慜":"min","慧":"hui","懿":"yi","成":"cheng","戴":"dai","扬":"yang","明":"ming","晓":"xiao","曲":"qu","李":"li","杨":"yang","杰":"jie","析":"xi","林":"lin","梁":"liang","梅":"mei","榕":"rong","欣":"xin","段":"duan","江":"jiang","沈":"shen","涵":"han","淳":"chun","烨":"ye","爽":"shuang","王":"wang","珊":"shan","琪":"qi","琳":"lin","瑞":"rui","璇":"xuan","璐":"lu","白":"bai","睿":"rui","祥":"xiang","秋":"qiu","竻":"le","艺":"yi","芳":"fang","芷":"zhi","苏":"su","若":"ruo","莹":"ying","萌":"meng","蓝":"lan","蕾":"lei","袁":"yuan","诗":"shi","赵":"zhao","越":"yue","路":"lu","轩":"xuan","邈":"miao","邝":"kuang","铭":"ming","镜":"jing","闫":"yan","闻":"wen","阳":"yang","陈":"chen","雨":"yu","雪":"xue","雯":"wen","马":"ma","龙":"long"};
 let heatmapChart = null;
 let roomChart = null;
+let echoStatsChart = null;
+let echoStatsSnapshot = { people: [], counts: new Map() };
+let echoHistoryRequestId = 0;
+let echoHistoryLoading = false;
+let echoHistoryError = false;
 let weekendStatsChart = null;
 let campusStatsChart = null;
 let extraTableColumnsExpanded = false;
@@ -3013,6 +3023,7 @@ function roomCountsByPerson() {
 
 function refreshLiveCharts() {
   renderRoomChart();
+  renderEchoStatsChart();
   renderWeekendStatsChart();
   renderCampusStatsChart();
 }
@@ -3110,6 +3121,219 @@ function renderRoomChart() {
       name,
       color,
       data: people.map((person) => counts.get(person)[seriesId]),
+    })),
+  });
+}
+
+function isEchoRoomColumn(columnId) {
+  return columnId === "us-room-4" || columnId === "us-echo-east";
+}
+
+function latestCloudVersionForPeriod(periodKey) {
+  return versions
+    .filter((item) => item.cloud && item.periodKey === periodKey)
+    .sort((left, right) => versionNumberOf(right) - versionNumberOf(left))[0] || null;
+}
+
+function echoHistoryPeriodKeys(periodKey = currentPeriodKey) {
+  const keys = knownPeriodKeys().filter((key) => !periodKey || key <= periodKey);
+  if (periodKey && !keys.includes(periodKey)) keys.push(periodKey);
+  return keys.sort();
+}
+
+function echoPeriodShortLabel(periodKey) {
+  const month = periodMonth(periodKey);
+  return month ? `${month}月` : formatPeriod(periodKey);
+}
+
+function collectEchoSources(periodKey = currentPeriodKey) {
+  return echoHistoryPeriodKeys(periodKey).map((key) => {
+    if (key === currentPeriodKey) {
+      return {
+        periodKey: key,
+        monthLabel: echoPeriodShortLabel(key),
+        versionLabel: currentVersion?.label || formatPeriod(key),
+        scheduleData: schedule,
+        loaded: true,
+        isCurrent: true,
+      };
+    }
+    const meta = latestCloudVersionForPeriod(key);
+    return {
+      periodKey: key,
+      monthLabel: echoPeriodShortLabel(key),
+      versionLabel: meta?.label || formatPeriod(key),
+      meta,
+      scheduleData: meta?.payload?.schedule || null,
+      loaded: Boolean(meta?.payload?.schedule),
+      isCurrent: false,
+    };
+  });
+}
+
+function echoStatsByPerson(sources) {
+  const targetPeople = people.filter((person) => echoChartGroups.has(groupByPerson.get(person)));
+  const counts = new Map(targetPeople.map((person) => [person, { weekday: 0, weekend: 0, byPeriod: [] }]));
+  sources.forEach((source) => {
+    if (!source.loaded || !source.scheduleData) return;
+    const [startDate, endDate] = String(source.periodKey || "").split("_");
+    const periodMap = new Map(targetPeople.map((person) => [person, { weekday: 0, weekend: 0 }]));
+    Object.entries(source.scheduleData).forEach(([dateKey, day]) => {
+      if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return;
+      if (startDate && endDate && (dateKey < startDate || dateKey > endDate)) return;
+      const onEcho = new Set();
+      Object.entries(day).forEach(([columnId, names]) => {
+        if (!Array.isArray(names) || !isEchoRoomColumn(columnId)) return;
+        names.forEach((person) => {
+          if (periodMap.has(person)) onEcho.add(person);
+        });
+      });
+      if (!onEcho.size) return;
+      const dayOfWeek = new Date(`${dateKey}T00:00:00`).getDay();
+      const bucket = (dayOfWeek === 0 || dayOfWeek === 6) ? "weekend" : "weekday";
+      onEcho.forEach((person) => {
+        periodMap.get(person)[bucket] += 1;
+      });
+    });
+    targetPeople.forEach((person) => {
+      const entry = counts.get(person);
+      const periodEntry = periodMap.get(person);
+      entry.weekday += periodEntry.weekday;
+      entry.weekend += periodEntry.weekend;
+      entry.byPeriod.push({
+        monthLabel: source.monthLabel,
+        versionLabel: source.versionLabel,
+        weekday: periodEntry.weekday,
+        weekend: periodEntry.weekend,
+        total: periodEntry.weekday + periodEntry.weekend,
+      });
+    });
+  });
+  return { targetPeople, counts };
+}
+
+async function loadEchoHistory(periodKey = currentPeriodKey) {
+  const sources = collectEchoSources(periodKey);
+  const missing = sources
+    .filter((source) => !source.isCurrent && source.meta && !source.loaded)
+    .map((source) => source.meta);
+  if (!missing.length) {
+    echoHistoryLoading = false;
+    return;
+  }
+  const requestId = ++echoHistoryRequestId;
+  echoHistoryLoading = true;
+  echoHistoryError = false;
+  renderEchoStatsChart();
+  const results = await Promise.allSettled(missing.map((meta) => fetchVersionPayload(meta)));
+  if (requestId !== echoHistoryRequestId || periodKey !== currentPeriodKey) return;
+  echoHistoryLoading = false;
+  echoHistoryError = results.some((item) => item.status === "rejected");
+  renderEchoStatsChart();
+}
+
+function renderEchoStatsChart() {
+  const host = document.querySelector("#echo-chart");
+  const metaNode = document.querySelector("#echo-chart-meta");
+  const sources = collectEchoSources(currentPeriodKey);
+  if (metaNode) {
+    const labels = sources
+      .filter((source) => source.loaded)
+      .map((source) => (source.isCurrent ? `${source.versionLabel}（当前）` : source.versionLabel));
+    let summary = labels.length ? `累计（每月最新一版）：${labels.join("、")}` : "";
+    if (echoHistoryLoading) summary += summary ? "（正在载入以往排班…）" : "正在载入以往排班…";
+    else if (echoHistoryError) summary += "（部分以往排班读取失败）";
+    metaNode.textContent = summary;
+  }
+  if (!host || !window.Highcharts) return;
+  const { targetPeople, counts } = echoStatsByPerson(sources);
+  echoStatsSnapshot = { people: targetPeople, counts };
+  const groupBoundaries = targetPeople
+    .map((person, index) => (index > 0 && groupByPerson.get(person) !== groupByPerson.get(targetPeople[index - 1])
+      ? index - 0.5
+      : null))
+    .filter((value) => value !== null);
+  const existingCategories = echoStatsChart?.xAxis?.[0]?.categories || [];
+  const sameCategories = existingCategories.length === targetPeople.length
+    && existingCategories.every((name, index) => name === targetPeople[index]);
+  if (echoStatsChart && sameCategories && echoStatsChart.series.length === echoChartSeries.length) {
+    echoChartSeries.forEach(([seriesId], index) => {
+      echoStatsChart.series[index].setData(targetPeople.map((person) => counts.get(person)[seriesId]), false);
+    });
+    echoStatsChart.redraw();
+    return;
+  }
+  if (echoStatsChart) {
+    echoStatsChart.destroy();
+    echoStatsChart = null;
+  }
+  echoStatsChart = window.Highcharts.chart(host, {
+    chart: { type: "column", backgroundColor: "transparent", spacing: [10, 6, 4, 6] },
+    title: { text: undefined },
+    accessibility: { enabled: false },
+    credits: { enabled: false },
+    legend: { align: "right", verticalAlign: "top", itemStyle: { fontSize: "9.5px", fontWeight: "700" } },
+    xAxis: {
+      categories: targetPeople,
+      labels: { rotation: 0, style: { fontSize: "10px", color: "#26384f" } },
+      lineColor: "#dce4ed",
+      tickLength: 0,
+      plotLines: groupBoundaries.map((value) => ({ value, color: "#c9d6e4", width: 1, dashStyle: "Dash" })),
+    },
+    yAxis: {
+      min: 0,
+      allowDecimals: false,
+      title: { text: "次数", style: { fontSize: "9.5px", color: "#667085" } },
+      gridLineColor: "#eef2f7",
+      stackLabels: { enabled: true, style: { fontSize: "9.5px", fontWeight: "800", color: "#0b2440", textOutline: "none" } },
+    },
+    tooltip: {
+      shared: false,
+      style: { fontSize: "10px" },
+      formatter() {
+        const names = echoStatsSnapshot.people;
+        const person = typeof this.x === "number" ? names[this.x] : this.x;
+        const group = groupByPerson.get(person) || "";
+        const entry = echoStatsSnapshot.counts.get(person);
+        const dot = `<span style="color:${this.series.color}">●</span>`;
+        const total = Number.isFinite(this.total) ? `（合计：${this.total}次）` : "";
+        const breakdown = (entry?.byPeriod || [])
+          .map((item) => (item.weekend ? `${item.monthLabel} ${item.total}（周末${item.weekend}）` : `${item.monthLabel} ${item.total}`))
+          .join(" · ");
+        return `<b>${person || ""}</b>${group ? `（${group}）` : ""}<br>${dot} ${this.series.name}：<b>${this.y}次</b>${total}`
+          + (breakdown ? `<br><span style="color:#667085">各月：${breakdown}</span>` : "");
+      },
+    },
+    plotOptions: {
+      column: {
+        stacking: "normal",
+        borderWidth: 0,
+        maxPointWidth: 28,
+        animation: false,
+        stickyTracking: false,
+        states: {
+          hover: {
+            brightness: 0.08,
+            borderColor: "#0b2440",
+            borderWidth: 1.5,
+          },
+          inactive: {
+            opacity: 0.28,
+          },
+        },
+        dataLabels: {
+          enabled: true,
+          style: { fontSize: "9px", fontWeight: "700", textOutline: "none", color: "#ffffff" },
+          formatter() {
+            return this.y ? this.y : null;
+          },
+        },
+      },
+    },
+    series: echoChartSeries.map(([seriesId, name, color]) => ({
+      name,
+      color,
+      data: targetPeople.map((person) => counts.get(person)[seriesId]),
     })),
   });
 }
@@ -4062,6 +4286,7 @@ async function loadVersion(versionId, preloaded = null) {
     if (revision !== versionLoadRevision) return;
     renderHeatmap();
     refreshLiveCharts();
+    void loadEchoHistory(periodKey);
     chartsRendered = true;
     window.dispatchEvent(new Event("schedule-table-ready"));
     void preloadPeriodVersions(periodKey);
