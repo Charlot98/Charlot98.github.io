@@ -229,7 +229,7 @@ function isRules2027Period(periodKey = currentPeriodKey) {
   return String(periodKey || "").slice(0, 10) >= "2027-01-01";
 }
 
-// 版本内的停排时段（如春节）：日期保留，但不排班、不标注、不计配额。
+// 版本内的停排时段（如春节）：日期保留，暂时不排班、不计配额，允许热力图云标注。
 function closureLabel(dateKey) {
   const closures = currentVersion?.payload?.closures;
   if (!Array.isArray(closures)) return "";
@@ -1487,19 +1487,15 @@ function queueAnnotationSave() {
 
 function applyHeatmapAnnotation(person, dateKey) {
   if (!isStaffActive(person, dateKey)) return;
-  if (closureLabel(dateKey)) {
-    annotationStatus = `${closureLabel(dateKey)}，不能添加班次或标注`;
-    updateAnnotationToolbar();
-    return;
-  }
+  const closure = closureLabel(dateKey);
   const key = `${person}::${dateKey}`;
   const mode = annotationMode;
   const before = preferences[key] || "";
   const undoSnapshot = captureScheduleSnapshot();
   heatmapSwapSource = null;
   if (mode === "blank") {
-    const changed = removePersonFromColumns(dateKey, person, () => true);
-    const issue = staffRuleIssue(schedule[dateKey], dateKey);
+    const changed = closure ? false : removePersonFromColumns(dateKey, person, () => true);
+    const issue = changed ? staffRuleIssue(schedule[dateKey], dateKey) : "";
     if (issue) {
       schedule[dateKey] = undoSnapshot.schedule[dateKey];
       annotationStatus = issue;
@@ -1514,7 +1510,7 @@ function applyHeatmapAnnotation(person, dateKey) {
       return;
     }
     heatmapSwapStatus = `${person} ${dateLabel(dateKey).day}已恢复空白`;
-    annotationStatus = "正在自动同步…";
+    annotationStatus = closure ? `${heatmapSwapStatus}（${closure}，仅云标注不排班）` : "正在自动同步…";
     renderTable([dateKey]);
     renderHeatmap();
     queueLiveChartsRefresh();
@@ -1524,7 +1520,7 @@ function applyHeatmapAnnotation(person, dateKey) {
     else updateAnnotationToolbar();
     return;
   }
-  if (manualAssignModes.has(mode)) {
+  if (!closure && manualAssignModes.has(mode)) {
     const manualBefore = manualPreferences[key] || "";
     const existingManual = parsePreference(manualBefore);
     const clinicPlan = (mode === "outpatient" || mode === "outpatient-night")
@@ -1584,7 +1580,7 @@ function applyHeatmapAnnotation(person, dateKey) {
   heatmapSwapStatus = mode === "cancel"
     ? `${person} ${dateLabel(dateKey).day}已取消全部指定`
     : `${person} ${dateLabel(dateKey).day}${removed ? "已取消" : "已指定"}“${annotationLabels[mode]}”`;
-  annotationStatus = heatmapSwapStatus;
+  annotationStatus = closure ? `${heatmapSwapStatus}（${closure}，仅云标注不排班）` : heatmapSwapStatus;
   renderTable([dateKey]);
   renderHeatmap();
   queueLiveChartsRefresh();
@@ -2006,7 +2002,7 @@ function heatmapLabelColor(category, hasWhiteConflict) {
 
 function mainHeatmapMarker(person, preference, shifts, restHonored, dateKey) {
   const parsed = parsePreference(effectivePreference(preference, shifts));
-  const manualNight = parsePreference(manualPreferences[`${person}::${dateKey}`] || '').tone === 'night' && hasDepartmentNight(shifts);
+  const manualNight = parsePreference(manualPreferences[`${person}::${dateKey}`] || '').tone === 'night' && (hasDepartmentNight(shifts) || !shifts.length);
   if (parsed.content === "annual-leave" || shifts.includes("annual-leave")) return "年";
   if (shifts.includes("outpatient-night") || parsed.content === "outpatient-night" || (parsed.content === "outpatient" && parsed.tone === "night" && !hasDepartmentNight(shifts))) return "门夜";
   if (parsed.content === "outpatient-follow") return "跟";
@@ -2216,7 +2212,7 @@ function renderHeatmap() {
     const quotaWeekIssue = !campusHidden && quotaWeekIssues.get(`${person}::${dateKey}`);
     const searchMatched = searchMatchedPeople.has(person);
     const hasWhiteConflict = !campusHidden && whiteShiftIdsFor(person, dateKey).length > 1;
-    const nightShiftColor = !campusHidden && hasDepartmentNight(shifts) ? nightShiftColors[category] : "";
+    const nightShiftColor = !campusHidden && (hasDepartmentNight(shifts) || (!shifts.length && parsed.tone === "night")) ? nightShiftColors[category] : "";
     const reportConflict = reportConflictsByDate.get(dateKey).some(id => shifts.includes(id));
     const overCapacityShifts = (overCapacityByDate.get(dateKey) || []).filter((columnId) => columnId === coordinationColumnId
       ? shifts.some(shift => coordinationSourceColumns.includes(shift)) : shifts.includes(columnId));
