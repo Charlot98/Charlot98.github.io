@@ -1,4 +1,4 @@
-import { configureUltrasound, allocateUltrasoundReports, roomRosterEntries, supervisionPairs, canMoveSupervisedAssignment, supervisionLayoutValid, displayReportName, reportRosterEntryText } from "./ultrasound-supervision.js?v=6";
+import { configureUltrasound, allocateUltrasoundReports, roomRosterEntries, supervisionPairs, supervisionLayoutValid, displayReportName, reportRosterEntryText } from "./ultrasound-supervision.js?v=6";
 const columns = [
   ["xray-report", "X线报告"], ["xray-teaching", "X线带教"],
   ["xray-shooting", "X线拍摄"],
@@ -140,15 +140,6 @@ function staffRuleIssue(day, dateKey) {
   return "";
 }
 
-function validStaffMove(source, dateKey, role) {
-  if (!latestRoster?.staffRules) return true;
-  const from = cloneData(schedule[source.dateKey]);
-  const to = dateKey === source.dateKey ? from : cloneData(schedule[dateKey]);
-  from[source.columnId] = from[source.columnId].filter(person => person !== source.person);
-  (to[role] ||= []).push(source.person);
-  return !staffRuleIssue(from, source.dateKey) && !staffRuleIssue(to, dateKey);
-}
-
 function buildPersonSearchKeys(name) {
   const syllables = Array.from(name).map((char) => PERSON_PINYIN[char] || "");
   return {
@@ -232,7 +223,7 @@ function isRules2027Period(periodKey = currentPeriodKey) {
   return String(periodKey || "").slice(0, 10) >= "2027-01-01";
 }
 
-// 版本内的停排时段（如春节）：日期保留，暂时不排班、不计配额，允许热力图云标注。
+// 停排日不计周配额，允许热力图云标注和总表人工拖入。
 function closureLabel(dateKey) {
   const closures = currentVersion?.payload?.closures;
   if (!Array.isArray(closures)) return "";
@@ -419,7 +410,6 @@ let cellOrders = {};
 let tableMoveSource = null;
 let tableDragActive = false;
 let dropHighlightSource = null;
-let dropHighlightCells = [];
 let activeDropCell = null;
 let reorderHighlightChip = null;
 let tableChartRefreshPending = false;
@@ -591,7 +581,6 @@ function extraTableColumnsVisible() {
 
 function renderTable(dateKeys = null) {
   dropHighlightSource = null;
-  dropHighlightCells = [];
   activeDropCell = null;
   reorderHighlightChip = null;
   const table = document.querySelector("#schedule-table");
@@ -606,8 +595,8 @@ function renderTable(dateKeys = null) {
   const changedDates = new Set(dateKeys || []);
   if (partial) {
     table.classList.toggle("is-move-active", Boolean(tableMoveSource));
-    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-reorder-before, .is-reorder-after, .is-row-unmovable').forEach(node => {
-      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-reorder-before', 'is-reorder-after', 'is-row-unmovable');
+    table.querySelectorAll('.is-drop-eligible, .is-drop-occupied, .is-drop-active, .is-drop-valid, .is-drop-invalid, .is-drag-source, .is-reorder-before, .is-reorder-after').forEach(node => {
+      node.classList.remove('is-drop-eligible', 'is-drop-occupied', 'is-drop-active', 'is-drop-valid', 'is-drop-invalid', 'is-drag-source', 'is-reorder-before', 'is-reorder-after');
     });
   } else {
     table.classList?.toggle("is-move-active", Boolean(tableMoveSource));
@@ -615,8 +604,7 @@ function renderTable(dateKeys = null) {
   const conflictKeys = getWhiteShiftConflictKeys();
   const showExtraColumns = extraTableColumnsVisible();
   const tableColumns = scheduleTableColumns().filter(([id]) => showExtraColumns || !collapsibleTableColumns.has(id));
-  const dropWarningDates = occupiedDropDates(tableMoveSource);
-  const unmovableDates = tableMoveSource ? unmovableDropDates(tableMoveSource, tableColumns) : new Set();
+  const dropWarningDates = warnedDropDates(tableMoveSource);
   if (!partial) {
     const weekGaps = dates.slice(0, -1).filter(dateKey => dateLabel(dateKey).date.getDay() === 0).length;
     table.style.setProperty("--schedule-rows", dates.length + weekGaps + 2);
@@ -682,7 +670,7 @@ function renderTable(dateKeys = null) {
         rows.get(dateKey).innerHTML = rowContent;
         continue;
       }
-      const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""} ${unmovableDates.has(dateKey) ? "is-row-unmovable" : ""}">${rowContent}</tr>`;
+      const row = `<tr data-date="${dateKey}" class="${weekend ? "weekend" : ""}">${rowContent}</tr>`;
       renderedRows.push(row);
       if (weekEnd) renderedRows.push(`<tr class="week-gap" aria-hidden="true"><td colspan="${paneColumns.length || 1}"></td></tr>`);
     }
@@ -712,12 +700,6 @@ function queueTableChartRefresh() {
     renderHeatmap();
     queueLiveChartsRefresh();
   });
-}
-
-function weekNumber(dateKey) {
-  const firstDate = new Date(`${Object.keys(schedule).sort()[0]}T00:00:00`);
-  const currentDate = new Date(`${dateKey}T00:00:00`);
-  return Math.floor((currentDate - firstDate) / 86400000 / 7);
 }
 
 function isNightColumn(columnId) {
@@ -752,43 +734,32 @@ function getWhiteShiftConflictKeys() {
   return conflicts;
 }
 
+// 总表允许人工覆盖排班规则。热力图换班仍按原规则校验。
 function canMoveAssignment(source, targetDateKey, targetColumnId) {
-  if (closureLabel(targetDateKey)) return false;
-  const storedTarget = storedColumnId(targetColumnId, source?.person);
-  if (!canEdit || !source || !schedule[targetDateKey] || !schedule[source.dateKey]?.[source.columnId]?.includes(source.person)) return false;
-  if ((schedule[targetDateKey][storedTarget] || []).includes(source.person)) return false;
-  if (!validStaffMove(source, targetDateKey, storedTarget)) return false;
-  if (ultrasoundSupervisionEnabled && !canMoveSupervisedAssignment(schedule, source, targetDateKey, storedTarget)) return false;
-  const targetMark = parsePreference(preferences[`${source.person}::${targetDateKey}`]).content;
-  if (targetDateKey !== source.dateKey && ["rest", "annual-leave", "expansion"].includes(targetMark)
-    && storedTarget !== targetMark) return false;
-  if (isNightColumn(source.columnId)) {
-    const sameWeek = weekNumber(source.dateKey) === weekNumber(targetDateKey);
-    const outgoingNight = source.dateKey === targetDateKey ? source.columnId : undefined;
-    return isNightColumn(storedTarget) && sameWeek
-      && canReceiveNight(source.person, targetDateKey, storedTarget, outgoingNight);
+  if (!canEdit || !source || !targetColumnId || !Object.hasOwn(schedule, targetDateKey)) return false;
+  if (!schedule[source.dateKey]?.[source.columnId]?.includes(source.person)) return false;
+  const day = schedule[targetDateKey];
+  if (targetColumnId === coordinationColumnId) {
+    return !coordinationSourceColumns.some(id => day[id]?.includes(source.person));
   }
-  return !isNightColumn(storedTarget);
+  return columns.some(([id]) => id === targetColumnId) && !day[targetColumnId]?.includes(source.person);
 }
 
 function moveAssignment(source, targetDateKey, targetColumnId) {
-  const storedTarget = storedColumnId(targetColumnId, source?.person);
   if (!canMoveAssignment(source, targetDateKey, targetColumnId)) return;
+  const storedTarget = storedColumnId(targetColumnId, source.person);
   const undoSnapshot = captureScheduleSnapshot();
   schedule[source.dateKey][source.columnId] = (schedule[source.dateKey][source.columnId] || [])
     .filter((person) => person !== source.person);
   schedule[targetDateKey][storedTarget] = [...new Set([...(schedule[targetDateKey][storedTarget] || []), source.person])];
-  const nightMove = isNightColumn(source.columnId);
-  if (nightMove) {
-    normalizeNightRosters();
+  if (hasDepartmentNight([storedTarget])) {
+    schedule[targetDateKey][storedTarget] = sortNightRoster(schedule[targetDateKey][storedTarget]);
   }
   syncHeatmapPreference(source.person, source.dateKey);
   syncHeatmapPreference(source.person, targetDateKey);
   moveManualManagementAnnotation(source, targetDateKey, storedTarget);
   const targetLabel = targetColumnId === coordinationColumnId ? "超声统筹" : (columns.find(([id]) => id === storedTarget)?.[1] || storedTarget);
-  tableStatus = nightMove
-    ? `${source.person}${targetLabel}已单独移至${dateLabel(targetDateKey).day}，白班保持不变`
-    : `${source.person}白班已移至${dateLabel(targetDateKey).day}${targetLabel}，夜班保留原位置；如需调整请单独换夜班`;
+  tableStatus = `${source.person}已移至${dateLabel(targetDateKey).day}${targetLabel}`;
   tableMoveSource = null;
   heatmapSwapSource = null;
   heatmapSwapStatus = "排班已调整，正在自动同步…";
@@ -859,52 +830,27 @@ function reorderAssignment(source, targetPerson, placeAfter) {
   if (changed) queueSilentScheduleSave("顺序已调整，正在自动同步…");
 }
 
-function occupiedDropDates(source) {
+function warnedDropDates(source) {
   if (!source) return new Set();
-  const nightMove = isNightColumn(source.columnId);
-  return new Set(Object.entries(schedule).filter(([dateKey, day]) => dateKey !== source.dateKey && Object.entries(day).some(([columnId, names]) => (
-    columnId !== 'rest' && columnId !== 'no-night'
-    && (!nightMove || isNightColumn(columnId))
-    && names.includes(source.person)
-  ))).map(([dateKey]) => dateKey));
-}
-
-function unmovableDropDates(source, visibleColumns = null) {
-  if (!source) return new Set();
-  const occupied = occupiedDropDates(source);
-  const cols = visibleColumns || scheduleTableColumns().filter(([id]) => extraTableColumnsVisible() || !collapsibleTableColumns.has(id));
-  const blocked = new Set(occupied);
-  Object.keys(schedule).forEach((dateKey) => {
-    if (dateKey === source.dateKey) return;
+  return new Set(Object.keys(schedule).filter(dateKey => {
+    if (dateKey === source.dateKey) return false;
     const mark = parsePreference(preferences[`${source.person}::${dateKey}`]).content;
-    if (["rest", "annual-leave", "expansion"].includes(mark)) {
-      blocked.add(dateKey);
-      return;
-    }
-    const anyEligible = cols.some(([id]) => id !== extraColumnsToggleId && canMoveAssignment(source, dateKey, id));
-    if (!anyEligible) blocked.add(dateKey);
-  });
-  return blocked;
+    return closureLabel(dateKey) || ["rest", "annual-leave", "expansion", "no-night"].includes(mark)
+      || shiftsFor(source.person, dateKey).length > 0;
+  }));
 }
 
 function updateDropHighlights(activeCell = null) {
   const tableEl = document.querySelector("#schedule-table");
   if (dropHighlightSource !== tableMoveSource) {
     dropHighlightSource = tableMoveSource;
-    dropHighlightCells = [];
     tableEl?.classList.toggle("is-move-active", Boolean(tableMoveSource));
-    const dropWarningDates = occupiedDropDates(tableMoveSource);
-    const unmovableDates = unmovableDropDates(tableMoveSource);
-    document.querySelectorAll("#schedule-table tbody tr[data-date]").forEach((row) => {
-      row.classList.toggle("is-row-unmovable", unmovableDates.has(row.dataset.date));
-    });
+    const dropWarningDates = warnedDropDates(tableMoveSource);
     document.querySelectorAll("#schedule-table tbody td").forEach((cell) => {
       const eligible = Boolean(tableMoveSource && canMoveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column));
-      const valid = eligible && !unmovableDates.has(cell.dataset.date);
       cell.classList.toggle("is-drop-eligible", eligible);
       cell.classList.toggle("is-drop-occupied", eligible && dropWarningDates.has(cell.dataset.date));
       cell.classList.remove("is-drop-active", "is-drop-valid", "is-drop-invalid");
-      if (valid) dropHighlightCells.push(cell);
     });
     document.querySelectorAll("#schedule-table .person-chip").forEach((chip) => {
       chip.classList.toggle("is-drag-source", Boolean(
@@ -920,7 +866,7 @@ function updateDropHighlights(activeCell = null) {
   if (activeDropCell === next) return;
   activeDropCell?.classList.remove("is-drop-active", "is-drop-valid", "is-drop-invalid");
   if (next) {
-    const valid = dropHighlightCells.includes(next);
+    const valid = next.classList.contains("is-drop-eligible");
     next.classList.add("is-drop-active", valid ? "is-drop-valid" : "is-drop-invalid");
   }
   activeDropCell = next;
@@ -1457,6 +1403,8 @@ function moveManualManagementAnnotation(source, targetDateKey, targetColumnId) {
   setManualPreference(sourceKey, preferenceForTableToggle(manualPreferences[sourceKey], 'management', false));
   if (targetColumnId === 'management') {
     const targetKey = `${source.person}::${targetDateKey}`;
+    // 手动拖入管理班不覆盖目标日已有的共享标注。
+    if (parsePreference(manualPreferences[targetKey] || '').content) return;
     setManualPreference(targetKey, preferenceForTableToggle(manualPreferences[targetKey] || '', 'management', true));
   }
 }
