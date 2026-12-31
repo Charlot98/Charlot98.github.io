@@ -15,7 +15,7 @@
     <title>科室排班总览</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=95" />
+    <link rel="stylesheet" href="./assets/styles.css?v=96" />
   </head>
   <body>
     <p class="schedule-background-title">科室排班总览</p>
@@ -60,6 +60,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <button class="secondary-button save-button" id="save-version-button" type="button">保存为新版本</button>
+        <button class="secondary-button" id="mobile-tools" type="button" aria-expanded="false" aria-controls="rename-version-button delete-version-button recycle-bin-button import-button export-button ics-export-button">更多</button>
         <button class="secondary-button" id="import-button" type="button">导入 Excel</button>
         <input id="import-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden />
         <button class="secondary-button export-button" id="export-button" type="button">导出 Excel</button>
@@ -192,9 +193,7 @@
       </svg>
       拖动至此删除班次
     </div>
-    <div id="shift-menu" role="group" aria-labelledby="shift-summary" hidden>
-      <strong id="shift-summary"></strong>
-      <span id="shift-position"></span>
+    <div id="shift-menu" role="group" hidden>
       <button type="button" id="remove-shift">删除该班次</button>
     </div>
     <div id="shift-notice" hidden>
@@ -215,6 +214,6 @@
     <script defer src="./assets/schedule-api.js?v=19"></script>
     <script defer src="./assets/comments.js?v=5"></script>
     <script defer src="./assets/rules.js?v=6"></script>
-    <script type="module" src="./assets/app.js?v=207"></script>
+    <script type="module" src="./assets/app.js?v=208"></script>
   </body>
 </html>

@@ -622,7 +622,7 @@ function renderTable(dateKeys = null) {
       pane.style.setProperty("--schedule-columns", paneColumns.length || 1);
       if (!isDates) {
         pane.style.gridTemplateColumns = paneColumns.map(([id]) => (
-          id === extraColumnsToggleId ? "18px" : "minmax(70px, max-content)"
+          id === extraColumnsToggleId ? "var(--toggle-width, 18px)" : "minmax(70px, max-content)"
         )).join(" ") || "minmax(70px, max-content)";
       }
       const header = isDates ? '<th class="date-head" scope="col">日期</th>' : paneColumns.map(([id, label]) => {
@@ -2174,7 +2174,8 @@ function renderHeatmap() {
     || document.querySelector(".app-shell").clientWidth;
   const chartHorizontalMargins = 70 + 13;
   const fittedCellSize = Math.floor((availableWidth - chartHorizontalMargins - 10) / Math.max(axisCategories.length, 1));
-  const heatmapCellSize = Math.max(14, fittedCellSize);
+  const mobile = phoneLayout.matches;
+  const heatmapCellSize = Math.max(mobile ? 36 : 14, fittedCellSize);
   const groupGap = 0.45;
   const visibleBoundaries = groups.slice(0, -1).reduce((acc, [, names]) => {
     acc.push((acc.length ? acc[acc.length - 1] : 0) + names.length);
@@ -2300,7 +2301,7 @@ function renderHeatmap() {
   }));
   const chartHeight = 38 + 22 + (yPositions.at(-1) + 1.1) * heatmapCellSize;
   const chartWidth = chartHorizontalMargins + axisCategories.length * heatmapCellSize;
-  const nextLayoutKey = JSON.stringify([heatmapDates, visiblePeople, heatmapCellSize]);
+  const nextLayoutKey = JSON.stringify([heatmapDates, visiblePeople, heatmapCellSize, mobile]);
   container.style.height = `${chartHeight}px`;
   container.style.width = `${chartWidth}px`;
   if (heatmapChart && heatmapLayoutKey === nextLayoutKey && container.querySelector(".heatmap-chart-host")) {
@@ -2394,11 +2395,12 @@ function renderHeatmap() {
       useHTML: true,
       headerFormat: "",
       formatter() { return manualTooltipHTML((this.point || this).custom); },
+      followTouchMove: !mobile,
       backgroundColor: "rgba(255, 255, 255, 0.98)",
       borderColor: "#b8c8da",
       borderRadius: 6,
       shadow: true,
-      style: { color: "#26384f", fontSize: "10px" },
+      style: { color: "#26384f", fontSize: mobile ? "13px" : "10px" },
     },
     plotOptions: {
       series: {
@@ -2433,7 +2435,7 @@ function renderHeatmap() {
         overflow: "allow",
         allowOverlap: true,
         formatter() { return this.point.options.custom?.marker || ""; },
-        style: { color: "#27364a", fontSize: "9px", fontWeight: "700", textOutline: "none" },
+        style: { color: "#27364a", fontSize: mobile ? "13px" : "9px", fontWeight: "700", textOutline: "none" },
       },
     }],
   });
@@ -4603,7 +4605,20 @@ async function init() {
   }
 }
 
-document.querySelector("#person-search").addEventListener("input", (event) => {
+const phoneLayout = window.matchMedia("(max-width: 780px)");
+const personSearch = document.querySelector("#person-search");
+const desktopPlaceholder = personSearch.placeholder;
+function updateSearchHint() {
+  personSearch.placeholder = phoneLayout.matches ? "搜索姓名、拼音或缩写" : desktopPlaceholder;
+}
+phoneLayout.addEventListener("change", updateSearchHint);
+updateSearchHint();
+document.querySelector("#mobile-tools").addEventListener("click", ({ currentTarget }) => {
+  const expand = currentTarget.getAttribute("aria-expanded") !== "true";
+  currentTarget.setAttribute("aria-expanded", String(expand));
+  currentTarget.textContent = expand ? "收起" : "更多";
+});
+personSearch.addEventListener("input", (event) => {
   query = event.target.value.trim();
   renderTable();
   renderHeatmap();
@@ -4664,8 +4679,7 @@ function openShiftMenu(chip, x, y) {
   updateDropHighlights();
   menuShift = tableShift(chip);
   const { person, dateKey, label } = menuShift;
-  document.querySelector("#shift-summary").textContent = `${person} · ${dateLabel(dateKey).day}`;
-  document.querySelector("#shift-position").textContent = label;
+  shiftMenu.setAttribute("aria-label", `${person} ${dateLabel(dateKey).day} ${label}`);
   shiftMenu.hidden = false;
   shiftMenu.style.left = Math.max(8, Math.min(x + 6, innerWidth - shiftMenu.offsetWidth - 8)) + "px";
   const top = y + 8 + shiftMenu.offsetHeight <= innerHeight - 8 ? y + 8 : y - shiftMenu.offsetHeight - 8;

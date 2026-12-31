@@ -199,11 +199,12 @@ tbody td.has-search-match { background: #ffe08a; box-shadow: inset 0 0 0 2px #f5
 }
 #shift-trash svg { pointer-events: none; }
 #shift-trash.is-over { background: #ffe6e6; border: 2px solid #dc2626; }
-#shift-menu { width: min(204px, calc(100vw - 16px)); padding: 12px 6px 6px; border: 1px solid var(--line); }
-#shift-menu strong, #shift-menu span { display: block; padding: 0 8px; }
-#shift-menu span { font-size: 12px; margin: 4px 0 8px; padding-bottom: 10px; color: var(--muted); border-bottom: 1px solid var(--line); }
+#shift-menu { width: max-content; padding: 3px; border: 1px solid var(--line); border-radius: 8px; }
 #shift-menu button, #shift-notice button { border: 0; font-weight: 650; background: transparent; }
-#shift-menu button { width: 100%; padding: 11px 8px; text-align: left; color: #ba2424; border-radius: 6px; }
+#shift-menu button { padding: 7px 12px; color: #ba2424; font-weight: 500; border-radius: 5px; }
+@media (pointer: coarse) {
+  #shift-menu button { min-height: 44px; padding-inline: 16px; }
+}
 #shift-menu button:hover, #shift-menu button:focus-visible { background: #fff0f0; }
 #shift-notice { bottom: calc(22px + env(safe-area-inset-bottom)); padding: 4px 8px 4px 16px; color: white; background: var(--navy); width: max-content; }
 #shift-notice button { padding: 10px; color: #9cd9ff; white-space: nowrap; }
@@ -882,4 +883,72 @@ html::-webkit-scrollbar-thumb:active,
 #recycle-list::-webkit-scrollbar-thumb:hover,
 #recycle-list::-webkit-scrollbar-thumb:active {
   background: var(--blue);
+}
+
+#mobile-tools { display: none; }
+@media screen and (max-width: 780px) {
+  .app-shell { padding: 10px 10px calc(74px + env(safe-area-inset-bottom)); }
+  .schedule-background-title { position: absolute; top: 14px; left: 14px; font-size: 17px; color: var(--navy); }
+  .page-header { margin-bottom: 10px; }
+  .header-actions { gap: 9px; }
+  .presence-card { align-self: end; max-width: calc(100% - 135px); height: 30px; background: transparent; padding: 0 4px; }
+  .presence-card span, .presence-card strong { font-size: 12px; }
+  .access-card { gap: 7px; }
+  .access-card span, .access-card button { height: 42px; padding-inline: 10px; font-size: 13px; }
+  .access-card span { flex: 1; min-width: 0; overflow: hidden; }
+  .period-card, .period-card-copy, .period-nav-button { height: 44px; }
+  .period-nav-button { flex-basis: 48px; font-size: 22px; }
+  .period-card span { font-size: 13px; }
+  .period-card strong { font-size: 17px; }
+  .toolbar { padding: 10px; gap: 9px; }
+  .version-field { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; }
+  .version-field span { font-size: 13px; }
+  .version-field select, .search-field input { min-width: 0; height: 44px; font-size: 16px; }
+  .search-inline input { padding-left: 35px; }
+  .search-inline input::placeholder { font-size: 14px; }
+  .search-inline .search-icon { left: 14px; transform: scale(1.25); }
+  .toolbar .secondary-button { height: 42px; font-size: 13px; padding-inline: 8px; }
+  .toolbar .history-button { width: 42px; }
+  .toolbar .history-button svg { width: 18px; height: 18px; }
+  .toolbar .save-button { flex: 1; white-space: nowrap; }
+  body:not(.is-guest) #mobile-tools { display: block; min-width: 56px; }
+  .toolbar .secondary-button:not(.history-button, .save-button, #mobile-tools) {
+    order: 1; flex: 1 0 calc((100% - 18px) / 3); padding-inline: 2px; font-size: 12px;
+  }
+  .toolbar:has(#mobile-tools[aria-expanded="false"]) .secondary-button:not(.history-button, .save-button, #mobile-tools),
+  body.is-guest .toolbar .secondary-button { display: none; }
+  .summary { order: 2; }
+  .summary div { display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 0; }
+  .summary div:first-child { border: 0; }
+  .summary span, .panel-header > p, .heatmap-status-bar { font-size: 12px; }
+  .summary strong { font-size: 15px; }
+  .panel { margin-top: 12px; }
+  .panel-header { padding: 10px; gap: 9px; }
+  .panel-header p:empty { display: none; }
+  .table-actions, .table-actions .campus-switch, .heatmap-actions { width: 100%; }
+  .heatmap-actions { flex-wrap: wrap; }
+  .heatmap-actions .campus-switch { flex: 2; }
+  .heatmap-actions .campus-switch:last-child { flex: 3; }
+  .campus-switch button { flex: 1; min-width: 0; padding: 0 3px; height: 39px; font-size: 13px; white-space: nowrap; }
+  .table-scroll, .heatmap-scroll { overflow: auto; max-height: 72vh; max-height: 72svh; }
+  .campus-tables { --toggle-width: 38px; }
+  .campus-tables .extra-toggle-head, .campus-tables .extra-toggle-cell, .extra-columns-toggle { width: var(--toggle-width); }
+  .extra-columns-toggle { height: 38px; font-size: 21px; }
+  .campus-tables thead th { font-size: 12px; padding: 9px 8px; }
+  .campus-tables .campus-title { text-align: left; padding-block: 6px; font-size: 13px; }
+  .campus-tables .campus-title span { left: 100px; }
+  .campus-tables > [data-schedule-pane="dates"] tbody th { flex-direction: column; justify-content: center; gap: 1px; min-height: 48px; }
+  .campus-tables tbody th strong { font-size: 13px; }
+  .campus-tables tbody th span { font-size: 11px; }
+  .campus-tables tbody tr:not(.week-gap) td:not(.extra-toggle-cell) { flex-wrap: wrap; gap: 4px; padding: 4px 6px; max-width: 188px; min-height: 48px; }
+  .campus-tables .person-chip { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; min-width: 44px; margin: 0; padding: 3px 7px; font-size: 14px; border-radius: 6px; }
+  .campus-tables .supervision-pair { flex-wrap: wrap; gap: 3px; margin: 0; }
+  .annotation-buttons { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+  .annotation-buttons button { height: 40px; padding: 0 1px; font-size: 13px; }
+  .heatmap-frozen-x span, .heatmap-frozen-y span { font-size: 12px; }
+  .heatmap-status-bar { padding: 7px 10px; }
+  .schedule-auth-form label { font-size: 13px; }
+  .schedule-auth-form input, .schedule-modal input { height: 44px; font-size: 16px; }
+  .schedule-auth-form .primary, .schedule-auth-form button[type="button"], .schedule-auth-guest { height: 44px; font-size: 14px; }
+  #shift-notice { bottom: calc(68px + env(safe-area-inset-bottom)); }
 }
