@@ -12,7 +12,7 @@ const columns = [
   ["us-report", "超声报告"],
   ["us-coordination-teaching", "超声统筹带教"], ["us-coordination-east", "超声统筹（东区）"],
   ["us-new-coordination", "超声新人统筹"], ["night", "夜班"], ["night-east", "夜班（东区）"],
-  ["outpatient", "门诊白班/跟诊"], ["outpatient-night", "门诊夜班"], ["management", "管理"], ["annual-leave", "年假"], ["expansion", "拓展"],
+  ["outpatient", "门诊/跟诊"], ["outpatient-night", "门诊夜班"], ["management", "管理"], ["annual-leave", "年假"], ["expansion", "拓展"],
   ["rest", "普休"], ["no-night", "不夜"],
 ];
 const eastColumnIds = new Set([
@@ -540,9 +540,10 @@ const coordinationEntries = (day) => coordinationSourceColumns.flatMap((columnId
 const storedColumnId = (columnId, person) => columnId === coordinationColumnId ? coordinationColumnFor(person) : columnId;
 
 // 总表与导出不单列超声报告。超声统筹带教与新人统筹合并显示。
-function scheduleTableColumns() {
+function scheduleTableColumns({ forExcel = false } = {}) {
   return columns
     .filter(([id]) => id !== "rest" && id !== "no-night" && id !== "us-new-coordination" && id !== "us-report"
+      && (forExcel || id !== "outpatient-night")
       && (!isRules2027Period() || (id !== "xray-teaching" && id !== "ct-scan-teaching"))
       && (!rules2027OnlyColumns.has(id) || isRules2027Period()))
     .map(([id, label]) => {
@@ -555,7 +556,8 @@ function scheduleTableColumns() {
 
 function columnIdFromTableLabel(label) {
   const text = String(label || "").trim().replace(/超声([一二三四])号屋/, (_, n) => `超声${"一二三四".indexOf(n) + 1}号屋`);
-  return scheduleTableColumns().find(([, title]) => title === text)?.[0]
+  if (text === "门诊白班/跟诊") return "outpatient";
+  return scheduleTableColumns({ forExcel: true }).find(([, title]) => title === text)?.[0]
     || (text === "超声统筹" ? coordinationColumnId : columns.find(([, title]) => title === text)?.[0]);
 }
 
@@ -963,7 +965,7 @@ function cellStyle(shifts) {
   if (shifts.includes("annual-leave")) return { category: "other", marker: "年", hasNight, label: "年假" };
   if (shifts.includes("expansion")) return { category: "other", marker: "拓", hasNight, label: "拓展" };
   if (shifts.includes("management")) return { category: "other", marker: "管", hasNight, label: "管理" };
-  if (shifts.includes("outpatient")) return { category: "other", marker: "门", hasNight, label: "门诊白班/跟诊" };
+  if (shifts.includes("outpatient")) return { category: "other", marker: "门", hasNight, label: "门诊/跟诊" };
   if (shifts.includes("outpatient-night")) return { category: "night", marker: "门夜", hasNight: true, label: "门诊夜班" };
   if (operational.some((shift) => shift.startsWith("xray"))) return { category: "xray", marker: "X", hasNight, label: "X线" };
   if (operational.some((shift) => shift.startsWith("ct"))) return { category: "ct", marker: "CT", hasNight, label: "CT/MRI" };
@@ -2205,7 +2207,7 @@ function renderHeatmap() {
     other: "rgba(150, 112, 0, 0.92)",
   };
   const shiftLabels = Object.fromEntries(columns.map(([id, label]) => [id, tableColumnLabel(id, label)]));
-  Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", outpatient: "门诊白班/跟诊", "outpatient-night": "门诊夜班", management: "管理" });
+  Object.assign(shiftLabels, { "annual-leave": "年假", expansion: "拓展", rest: "普休", "no-night": "不夜", "outpatient-night": "门诊夜班", management: "管理" });
   const overCapacityByDate = new Map(heatmapDates.map((dateKey) => [dateKey, overCapacityColumns(dateKey)]));
   const reportConflictsByDate = new Map(heatmapDates.map(dateKey => [dateKey, xrayReportConflictColumns(dateKey)]));
   const dateLabelByKey = new Map(heatmapDates.map((dateKey) => [dateKey, dateLabel(dateKey)]));
@@ -2497,7 +2499,7 @@ async function exportExcel() {
     await loadExcelLibrary();
     const workbook = new window.ExcelJS.Workbook();
     workbook.creator = "科室排班总览";
-    const exportColumns = scheduleTableColumns();
+    const exportColumns = scheduleTableColumns({ forExcel: true });
     const totalSheet = workbook.addWorksheet("排班总表", { views: [{ state: "frozen", xSplit: 1, ySplit: 1 }] });
     totalSheet.addRow(["日期", ...exportColumns.map(([, label]) => label)]);
     const header = totalSheet.getRow(1);
@@ -2564,6 +2566,9 @@ async function exportExcel() {
       if (date.getDay() === 0 && index < dates.length - 1) totalSheet.addRow([]).height = 7;
     });
     fitWorksheetColumns(totalSheet, { min: 10, max: 90, padding: 6 });
+    // 隐藏门诊夜班列，保留原始班次供再次导入。
+    const clinicNightIndex = exportColumns.findIndex(([id]) => id === "outpatient-night");
+    if (clinicNightIndex >= 0) totalSheet.getColumn(clinicNightIndex + 2).hidden = true;
 
     const heatmapSheet = workbook.addWorksheet("人员热力图", { views: [{ state: "frozen", xSplit: 1, ySplit: 1 }] });
     heatmapSheet.addRow(["姓名", ...dates.map((dateKey) => new Date(`${dateKey}T00:00:00`).getDate())]);
