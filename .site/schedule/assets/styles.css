@@ -137,7 +137,24 @@ h1 { margin: 0; color: var(--navy); font-size: clamp(22px, 2.4vw, 31px); letter-
 .panel-header > p { margin: 0; color: var(--muted); font-size: 9.5px; }
 .panel-header > p.has-conflicts { color: #c62828; font-weight: 800; }
 .heatmap-header { align-items: center; gap: 10px; padding: 10px 14px; }
-.heatmap-status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 5px 14px; border-bottom: 1px solid var(--line); background: #f8fbfe; color: var(--muted); font-size: 9.5px; }
+/* 日期标签从顶部 21px 开始。复用上方留白，提示显隐不挤动热力图。 */
+.heatmap-status-bar {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 20px;
+  margin-bottom: -20px;
+  padding: 0 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  background: #f8fbfe;
+  color: var(--muted);
+  font-size: 9.5px;
+}
+.heatmap-status-bar::-webkit-scrollbar { display: none; }
 .heatmap-status-bar p, .heatmap-status-bar span { margin: 0; }
 .heatmap-status-bar p:empty, .heatmap-status-bar span:empty { display: none; }
 .heatmap-status-bar:not(:has(p:not(:empty), span:not(:empty))) { display: none; }
@@ -946,7 +963,7 @@ html::-webkit-scrollbar-thumb:active,
   .annotation-buttons { width: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
   .annotation-buttons button { height: 40px; padding: 0 1px; font-size: 13px; }
   .heatmap-frozen-x span, .heatmap-frozen-y span { font-size: 12px; }
-  .heatmap-status-bar { padding: 7px 10px; }
+  .heatmap-status-bar { padding-inline: 10px; }
   .schedule-auth-form label { font-size: 13px; }
   .schedule-auth-form input, .schedule-modal input { height: 44px; font-size: 16px; }
   .schedule-auth-form .primary, .schedule-auth-form button[type="button"], .schedule-auth-guest { height: 44px; font-size: 14px; }
