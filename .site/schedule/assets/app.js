@@ -580,6 +580,8 @@ function extraTableColumnsVisible() {
 }
 
 function renderTable(dateKeys = null) {
+  closeShiftMenu();
+  hideShiftTrash();
   dropHighlightSource = null;
   activeDropCell = null;
   reorderHighlightChip = null;
@@ -774,6 +776,28 @@ function isSourceCell(source, cell) {
   return Boolean(source?.cellColumnId && cell
     && cell.dataset.date === source.dateKey
     && cell.dataset.column === source.cellColumnId);
+}
+
+// 只移除姓名所在的实际岗位。合并统筹列中的两个岗位分别存储。
+function removeTableShift(source) {
+  if (!canEdit || !source || source.versionId !== currentVersion?.id || !source.chip.isConnected) return;
+  const { person, dateKey, columnId } = source;
+  if (!schedule[dateKey]?.[columnId]?.includes(person)) return;
+  const hadExtraColumns = extraTableColumnsVisible();
+  const before = captureScheduleSnapshot();
+  removePersonFromColumns(dateKey, person, id => id === columnId);
+  syncHeatmapPreference(person, dateKey);
+  if (columnId === 'management') moveManualManagementAnnotation(source, dateKey, null);
+  tableMoveSource = null;
+  heatmapSwapSource = null;
+  heatmapSwapStatus = "";
+  renderTable(hadExtraColumns === extraTableColumnsVisible() ? [dateKey] : null);
+  queueTableChartRefresh();
+  const entry = commitUndo(before);
+  if (!entry) return;
+  if (Object.keys(entry.redo.preferences).length || Object.keys(entry.redo.manualPreferences).length) queueAnnotationSave();
+  queueSilentScheduleSave("已删除班次，正在自动同步…");
+  showShiftNotice(source, entry);
 }
 
 // 同一格内拖动时，取指针所在或离指针最近的人员作为插入参照。
@@ -3946,6 +3970,7 @@ function updateUndoButtons() {
     redoStack.length = 0;
   }
   undoOwner = account;
+  if (removedShiftEntry && removedShiftEntry !== undoStack.at(-1)) hideShiftNotice();
   const undoButton = document.querySelector("#undo-button");
   const redoButton = document.querySelector("#redo-button");
   if (undoButton) undoButton.disabled = !canEdit || !undoStack.length;
@@ -3972,10 +3997,12 @@ function commitUndo(beforeSnapshot) {
   const afterSnapshot = captureScheduleSnapshot();
   const redo = historyDiff(beforeSnapshot, afterSnapshot);
   if (!Object.keys(redo.schedule).length && !Object.keys(redo.preferences).length && !Object.keys(redo.manualPreferences).length && !Object.keys(redo.cellOrders).length) return;
-  undoStack.push({ undo: historyDiff(afterSnapshot, beforeSnapshot), redo });
+  const entry = { undo: historyDiff(afterSnapshot, beforeSnapshot), redo };
+  undoStack.push(entry);
   if (undoStack.length > undoLimit) undoStack.shift();
   redoStack.length = 0;
   updateUndoButtons();
+  return entry;
 }
 
 function scheduleCellNow(key) {
@@ -4584,6 +4611,132 @@ document.querySelector("#person-search").addEventListener("input", (event) => {
 });
 const scheduleTable = document.querySelector("#schedule-table");
 const tableScroll = document.querySelector("#table-view .table-scroll");
+const shiftTrash = document.querySelector("#shift-trash");
+const shiftMenu = document.querySelector("#shift-menu");
+const shiftNotice = document.querySelector("#shift-notice");
+let menuShift = null;
+let removedShiftEntry = null;
+let shiftNoticeTimer = 0;
+let shiftPress = null;
+let longPressedChip = null;
+
+function tableShift(chip) {
+  const { person, date: dateKey, column: columnId } = chip.dataset;
+  const cellColumnId = chip.closest("td[data-date]").dataset.column;
+  const label = cellColumnId === coordinationColumnId ? "超声统筹" : columns.find(([id]) => id === columnId)?.[1];
+  return { person, dateKey, columnId, cellColumnId, label, chip, versionId: currentVersion?.id };
+}
+
+function hideShiftNotice() {
+  window.clearTimeout(shiftNoticeTimer);
+  shiftNotice.hidden = true;
+  removedShiftEntry = null;
+}
+
+function showShiftNotice({ person, dateKey, label }, entry) {
+  hideShiftNotice();
+  removedShiftEntry = entry;
+  shiftNotice.querySelector("span").textContent = `已删除${person} ${dateLabel(dateKey).day}的${label}`;
+  shiftNotice.hidden = false;
+  shiftNoticeTimer = window.setTimeout(hideShiftNotice, 5000);
+}
+
+document.querySelector("#undo-remove-shift").addEventListener("click", () => {
+  if (removedShiftEntry && removedShiftEntry === undoStack.at(-1)) undoScheduleEdit();
+  hideShiftNotice();
+});
+
+function cancelShiftPress() {
+  if (shiftPress) window.clearTimeout(shiftPress.timer);
+  shiftPress = null;
+}
+
+function closeShiftMenu() {
+  cancelShiftPress();
+  menuShift = null;
+  shiftMenu.hidden = true;
+}
+
+function openShiftMenu(chip, x, y) {
+  if (!canEdit || !chip.isConnected || tableDragActive) return;
+  cancelShiftPress();
+  tableMoveSource = null;
+  updateDropHighlights();
+  menuShift = tableShift(chip);
+  const { person, dateKey, label } = menuShift;
+  document.querySelector("#shift-summary").textContent = `${person} · ${dateLabel(dateKey).day}`;
+  document.querySelector("#shift-position").textContent = label;
+  shiftMenu.hidden = false;
+  shiftMenu.style.left = Math.max(8, Math.min(x + 6, innerWidth - shiftMenu.offsetWidth - 8)) + "px";
+  const top = y + 8 + shiftMenu.offsetHeight <= innerHeight - 8 ? y + 8 : y - shiftMenu.offsetHeight - 8;
+  shiftMenu.style.top = Math.max(8, top) + "px";
+  document.querySelector("#remove-shift").focus({ preventScroll: true });
+}
+
+document.querySelector("#remove-shift").addEventListener("click", () => {
+  const source = menuShift;
+  closeShiftMenu();
+  removeTableShift(source);
+});
+document.addEventListener("pointerdown", event => {
+  longPressedChip = null;
+  if (!shiftMenu.contains(event.target)) closeShiftMenu();
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") closeShiftMenu();
+});
+window.addEventListener("scroll", closeShiftMenu, true);
+window.addEventListener("resize", closeShiftMenu);
+window.addEventListener("blur", closeShiftMenu);
+scheduleTable.addEventListener("contextmenu", event => {
+  const chip = event.target.closest(".person-chip");
+  if (!chip || !canEdit) return;
+  event.preventDefault();
+  if (shiftPress || event.pointerType === "touch") longPressedChip = chip;
+  openShiftMenu(chip, event.clientX, event.clientY);
+});
+scheduleTable.addEventListener("pointerdown", event => {
+  const chip = event.target.closest(".person-chip");
+  if (!canEdit || !chip || event.pointerType !== "touch" || !event.isPrimary) return;
+  const { clientX: x, clientY: y } = event;
+  shiftPress = { x, y, timer: window.setTimeout(() => {
+    longPressedChip = chip;
+    openShiftMenu(chip, x, y);
+  }, 460) };
+});
+scheduleTable.addEventListener("pointermove", event => {
+  if (shiftPress && Math.hypot(event.clientX - shiftPress.x, event.clientY - shiftPress.y) > 10) cancelShiftPress();
+});
+for (const type of ["pointerup", "pointercancel"]) scheduleTable.addEventListener(type, cancelShiftPress);
+scheduleTable.addEventListener("click", event => {
+  if (longPressedChip && longPressedChip.contains(event.target)) {
+    event.stopImmediatePropagation();
+    longPressedChip = null;
+  }
+}, true);
+
+function hideShiftTrash() {
+  shiftTrash.hidden = true;
+  shiftTrash.classList.remove("is-over");
+  tableDragActive = false;
+}
+
+shiftTrash.addEventListener("dragover", event => {
+  if (!canEdit || !tableDragActive || !tableMoveSource) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  shiftTrash.classList.add("is-over");
+  updateReorderHighlight();
+  updateDropHighlights();
+});
+shiftTrash.addEventListener("dragleave", () => shiftTrash.classList.remove("is-over"));
+shiftTrash.addEventListener("drop", event => {
+  event.preventDefault();
+  if (!canEdit || !tableDragActive || !tableMoveSource) return;
+  const source = tableMoveSource;
+  hideShiftTrash();
+  removeTableShift(source);
+});
 document.querySelectorAll("[data-table-campus]").forEach((button) => {
   button.addEventListener("click", () => {
     tableCampus = button.dataset.tableCampus;
@@ -4628,16 +4781,22 @@ scheduleTable.addEventListener("dragstart", (event) => {
   }
   const chip = event.target.closest(".person-chip");
   if (!chip) return;
+  if (longPressedChip === chip) {
+    event.preventDefault();
+    return;
+  }
+  closeShiftMenu();
   tableDragActive = true;
-  tableMoveSource = {
-    person: chip.dataset.person,
-    dateKey: chip.dataset.date,
-    columnId: chip.dataset.column,
-    cellColumnId: chip.closest("td[data-date]")?.dataset.column,
-  };
+  tableMoveSource = tableShift(chip);
   event.dataTransfer.effectAllowed = "move";
-  event.dataTransfer.setData("text/plain", JSON.stringify(tableMoveSource));
-  requestAnimationFrame(() => updateDropHighlights());
+  const { person, dateKey, columnId, cellColumnId } = tableMoveSource;
+  event.dataTransfer.setData("text/plain", JSON.stringify({ person, dateKey, columnId, cellColumnId }));
+  requestAnimationFrame(() => {
+    if (!tableDragActive) return;
+    shiftTrash.style.top = Math.max(6, tableScroll.getBoundingClientRect().top - 46) + "px";
+    shiftTrash.hidden = false;
+    updateDropHighlights();
+  });
 });
 scheduleTable.addEventListener("dragover", (event) => {
   if (!tableMoveSource) return;
@@ -4666,7 +4825,7 @@ scheduleTable.addEventListener("dragleave", (event) => {
   }
 });
 scheduleTable.addEventListener("drop", (event) => {
-  tableDragActive = false;
+  hideShiftTrash();
   const cell = event.target.closest("td[data-date]");
   if (!cell) return;
   event.preventDefault();
@@ -4679,7 +4838,7 @@ scheduleTable.addEventListener("drop", (event) => {
   moveAssignment(tableMoveSource, cell.dataset.date, cell.dataset.column);
 });
 scheduleTable.addEventListener("dragend", () => {
-  tableDragActive = false;
+  hideShiftTrash();
   updateReorderHighlight();
   if (tableMoveSource) {
     tableMoveSource = null;

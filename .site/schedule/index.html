@@ -15,7 +15,7 @@
     <title>科室排班总览</title>
     <link rel="icon" type="image/png" href="./assets/VetVault-Logo.png?v=1" />
     <link rel="apple-touch-icon" href="./assets/VetVault-Logo.png" />
-    <link rel="stylesheet" href="./assets/styles.css?v=94" />
+    <link rel="stylesheet" href="./assets/styles.css?v=95" />
   </head>
   <body>
     <p class="schedule-background-title">科室排班总览</p>
@@ -186,6 +186,21 @@
       </section>
 
     </main>
+    <div id="shift-trash" hidden>
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
+      </svg>
+      拖动至此删除班次
+    </div>
+    <div id="shift-menu" role="group" aria-labelledby="shift-summary" hidden>
+      <strong id="shift-summary"></strong>
+      <span id="shift-position"></span>
+      <button type="button" id="remove-shift">删除该班次</button>
+    </div>
+    <div id="shift-notice" hidden>
+      <span role="status"></span>
+      <button type="button" id="undo-remove-shift">撤销</button>
+    </div>
     <div class="loading-screen" id="loading-screen" aria-live="polite">正在载入排班数据…</div>
     <div class="recycle-overlay" id="recycle-overlay" hidden>
       <section class="recycle-panel" role="dialog" aria-modal="true" aria-label="已删除的版本">
@@ -200,6 +215,6 @@
     <script defer src="./assets/schedule-api.js?v=19"></script>
     <script defer src="./assets/comments.js?v=5"></script>
     <script defer src="./assets/rules.js?v=6"></script>
-    <script type="module" src="./assets/app.js?v=206"></script>
+    <script type="module" src="./assets/app.js?v=207"></script>
   </body>
 </html>
